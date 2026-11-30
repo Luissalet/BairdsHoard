@@ -119,7 +119,45 @@ def copilot_status(request: Request):
 @router.post("/copilot/plan")
 @router.post("/copilot/say")
 async def copilot_show(request: Request):
-    body = await _body(request)
+    return await _show(request, await _body(request))
+
+
+def _query_plan(request: Request) -> dict[str, Any]:
+    """The same plan from an address, for an assistant that can only open pages: ``?plan=<JSON>``, or the short
+    form ``?say=...&click=...`` (one step) and ``?message=...``."""
+    query = request.query_params
+    raw = query.get("plan") or query.get("json") or ""
+    try:
+        data = json.loads(raw) if raw.strip() else {}
+    except ValueError:
+        raise BairdError("invalid", "plan must be JSON.", 'Example: ?plan={"steps":[{"say":"Pulsa Guardar","click":"Guardar"}],"wait_s":60}') from None
+    if not isinstance(data, dict):
+        raise BairdError("invalid", "plan must be a JSON object.")
+    for key in ("agent", "goal", "message", "wait_s"):
+        if key in query and key not in data:
+            data[key] = query[key]
+    step: dict[str, Any] = {}
+    for key in ("say", "hint", "click", "dbl", "right", "type", "keys", "box", "until"):
+        if key in query:
+            value: Any = query[key]
+            numbers = value.replace(";", ",").split(",")
+            if key not in ("say", "hint", "type", "keys", "until") and len(numbers) in (2, 4):
+                try:
+                    value = [float(n) for n in numbers]
+                except ValueError:
+                    pass
+            step[key] = value
+    if step and "steps" not in data:
+        data["steps"] = [step]
+    return data
+
+
+@router.get("/copilot/show")
+async def copilot_show_get(request: Request):
+    return await _show(request, _query_plan(request))
+
+
+async def _show(request: Request, body: dict[str, Any]):
     wait_s, each, look = _number(body.get("wait_s"), 0.0), body.get("each") is True, _look_mode(body.get("look"))
     out = await _patiently(request, lambda gone: _live(
         request, lambda copilot: copilot.show(body, wait_s=wait_s, each=each, look=look, gone=gone)))
@@ -189,6 +227,11 @@ def copilot_text(request: Request, q: str = "", format: str = "text"):
 async def copilot_stop(request: Request):
     body = await _body(request)
     return await run_in_threadpool(services(request).copilot.stop, str(body.get("message") or ""))
+
+
+@router.get("/copilot/stop")
+async def copilot_stop_get(request: Request, message: str = ""):
+    return await run_in_threadpool(services(request).copilot.stop, message)
 
 
 @router.post("/copilot/user")

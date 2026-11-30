@@ -4,6 +4,7 @@ fake, except in the last test, which reads a drawn picture with the Windows OCR 
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import time
@@ -181,6 +182,18 @@ def test_marks_that_name_a_text_are_placed_where_it_is(env):
         pytest.fail("the missing text was never reported")
     assert out["searching"] == ["Descargar"]
     assert env.get("/copilot/state").json()["session"]["step"]["marks"][0]["state"] == "searching"
+
+
+def test_a_browser_can_drive_it_with_addresses_alone(env):
+    assert "copilot/show?plan=" in env.get("/copilot").text
+    plan = json.dumps({"agent": "Ana", "steps": [{"say": "Uno", "until": "manual"}, {"say": "Dos", "until": "manual"}]})
+    shown = env.get("/copilot/show", params={"plan": plan}).json()
+    assert shown["session"] == "active" and shown["say"] == "Uno" and shown["of"] == 2
+    env.get("/copilot/stop", params={"message": "Listo"}).raise_for_status()
+    short = env.get("/copilot/show", params={"say": "Pulsa aquí", "click": "412,236", "until": "manual"}).json()
+    assert short["session"] == "active" and short["say"] == "Pulsa aquí"
+    assert env.get("/copilot/stop").json()["session"] == "stopped"
+    assert env.get("/copilot/show", params={"plan": "{nope"}).status_code == 400
 
 
 def test_the_page_gets_every_change_over_its_socket(env):

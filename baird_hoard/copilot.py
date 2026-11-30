@@ -1265,6 +1265,12 @@ text you pointed at is not on screen (anchor_missing), a step takes too long (st
 a fresh picture to GET. "still_waiting": true means nothing happened yet: call wait again. "unanswered" is what the
 person said or asked that you have not answered yet (answer with a message; it is there until you do).
 
+Only a browser, or POST to this address is blocked where you run? Everything also works by opening addresses (GET);
+the page shows the JSON answer:
+  {base}/copilot/show?plan=<the same JSON, URL-encoded>
+  {base}/copilot/show?say=Pulsa+Guardar&click=Guardar&wait_s=60      one step, short form (&message=... talks)
+  {base}/copilot/wait?wait_s=60        {base}/copilot/stop?message=Listo
+
 ## Steps
 {{"say":"Abre el menú Archivo","click":"Archivo"}}                 click on that text: Baird finds it on screen (OCR)
 {{"say":"Pulsa aquí","click":[412,236]}}                            or on coordinates
