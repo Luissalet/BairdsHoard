@@ -71,7 +71,7 @@ runs **Start all**. See [device notes](docs/DEVICE.md) for the retry policy.
 
 ## Settings
 
-The physical capture card starts off in new profiles. Turn it on in Settings on this PC and confirm the Windows shortcut. Baird remembers that choice across restarts and preserves capture on startup for existing HDMI-only profiles that had their card enabled. Returning from a display or overlay, or turning off **Displays on this PC**, switches the card off. Use **Capture card off · Turn on** in the source bar to open Settings.
+The capture card needs no confirmation: the **Capture card enabled** switch in Settings turns it on and off, and Baird opens the device only while somebody is looking (a viewer, a recording or an assistant). When an assistant asks for the live picture and the card is switched off, Baird switches it on for that call.
 
 Capture on/off, optional always-on capture, device, audio input (HDMI or the 3.5 mm line in; the API also takes `spdif` or a crossbar input number), screenshot format,
 clip length, memory window (10–600 s), media folder, size and bitrate of light copies, automatic OCR on/off, global

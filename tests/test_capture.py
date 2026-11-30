@@ -10,6 +10,7 @@ from unittest.mock import Mock
 import pytest
 
 from baird_hoard import capture
+from baird_hoard.errors import BairdError
 from baird_hoard.capture import CaptureEngine
 from baird_hoard.config import Settings
 from baird_hoard.native import STUCK_HINT
@@ -175,8 +176,8 @@ def test_only_last_consumer_releases_the_helper_after_grace(engine, monkeypatch)
     assert proc.poll() is not None
 
 
-def test_new_profile_keeps_the_native_helper_off_without_local_confirmation(tmp_path, monkeypatch):
-    helper = Mock(side_effect=AssertionError("The physical helper must not open in this test."))
+def test_new_profile_opens_the_native_helper_on_demand_without_confirmation(tmp_path, monkeypatch):
+    helper = Mock(side_effect=BairdError("test_helper", "Device-free HDMI helper."))
     monkeypatch.setattr(capture, "ensure_helper", helper)
     settings = Settings(tmp_path / "settings.json")
     assert settings["capture_enabled"] is True
@@ -185,8 +186,8 @@ def test_new_profile_keeps_the_native_helper_off_without_local_confirmation(tmp_
         eng.settings_changed()
         with eng.request():
             eng.retry_now(manual=True)
-            assert not eng._run_once()
-            assert eng.snapshot()["state"] == "off"
-            helper.assert_not_called()
+            with pytest.raises(BairdError):
+                eng._run_once()
+            assert helper.called
     finally:
         eng.stop()

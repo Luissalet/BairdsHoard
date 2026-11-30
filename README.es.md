@@ -59,7 +59,7 @@ La captura se abre bajo demanda: un directo visible, una grabación, una regla d
 
 ## Ajustes
 
-La capturadora física empieza apagada en perfiles nuevos. Actívala en Ajustes desde este PC y confirma el atajo de Windows. Baird recuerda esa elección al reiniciar y conserva el arranque habitual para los perfiles anteriores que usaban HDMI con la capturadora activada. Volver desde otra pantalla u overlay, o apagar **Pantallas de este PC**, apaga la capturadora. Pulsa **Capturadora apagada · Encender** en la barra de fuentes para abrir Ajustes.
+La capturadora no pide confirmación: el interruptor **Capturadora activada** de Ajustes la enciende y la apaga, y Baird abre el dispositivo solo mientras alguien mira (un visor, una grabación o un asistente). Si un asistente pide la imagen en directo con la capturadora apagada, Baird la enciende para esa llamada.
 
 La fuente de monitor de Windows es opcional. Captura la pantalla elegida con sonido del sistema en bucle y una pista de micrófono si se activa. El [contrato de fuentes](docs/CAPTURE_SOURCES.md) explica el ajuste de proceso y la API de selección.
 

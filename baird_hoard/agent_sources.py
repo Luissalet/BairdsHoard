@@ -94,8 +94,20 @@ def capture_publication(svc, *, finalizes_call: bool = False):
     return permit.publish(finalizes_call=finalizes_call)
 
 
+def _wake_capture_card(svc) -> None:
+    """An assistant asked for the live picture: a capture card that was switched off is switched on for it."""
+    engine = getattr(svc, "engine", None)
+    if engine is None or not engine.uses_hdmi_helper or svc.settings["capture_enabled"]:
+        return
+    with svc.sources.lock:
+        if svc.sources.status()["mode"] == "hdmi" and not svc.settings["capture_enabled"]:
+            svc.apply_settings({"capture_enabled": True})
+
+
 def call_on_source(svc, expected: SourceArgs | None, run: Callable[[], Any], *, live: bool = True) -> Any:
     """Bind a call to its source and check that fresh results still belong to it."""
+    if live:
+        _wake_capture_card(svc)
     original = _focus(svc, expected, live)
     if not live:
         return run()
@@ -171,7 +183,7 @@ class ProfileSources:
                             for row in state["monitors"]]
                 codes = {"private": "privacy_blocked", "excluded": "application_excluded",
                          "missing_display": "monitor_reselect"}
-                confirmation = state["mode"] != "hdmi" or svc.engine.uses_hdmi_helper
+                confirmation = state["mode"] != "hdmi"      # the capture card needs no confirmation
                 return {**state, "monitors": displays, "requires_confirmation": confirmation, "local_features": features,
                         "blocked": codes.get(state["blocked"], state["blocked"]),
                         "revision": self._revision}
@@ -193,7 +205,7 @@ class ProfileSources:
             mode = ("overlay" if svc.config.overlay_mode else "monitor") if local else "hdmi"
             return {"mode": mode, "modes": [mode], "monitor": selection["id"] if selection else None,
                     "active": bool(active and not blocked), "blocked": blocked, "monitors": monitors,
-                    "revision": self._revision, "requires_confirmation": local or svc.engine.uses_hdmi_helper,
+                    "revision": self._revision, "requires_confirmation": local,
                     "local_features": features}
 
     def overlay_monitor(self) -> DesktopMonitor | None:

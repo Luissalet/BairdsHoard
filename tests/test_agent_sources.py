@@ -716,7 +716,7 @@ def test_selected_source_and_hdmi_preference_survive_restart(tmp_path, mode, car
     with TestClient(create_app(config, second), **client_options) as client:
         state = agent(client, "source_list").json()
         assert state["mode"] == mode and state["monitor"] == arguments.get("monitor")
-        assert not state["active"]
+        assert state["active"] is (mode == "hdmi" and card_enabled)     # the card needs no second switch
         assert second.settings["capture_enabled"] is card_enabled
         assert second.engine._thread is None
         if mode != "hdmi":
@@ -724,84 +724,33 @@ def test_selected_source_and_hdmi_preference_survive_restart(tmp_path, mode, car
             assert denied.status_code == 403 and denied.json()["code"] == "source_off"
 
 
-@pytest.mark.parametrize(("always_on", "return_from"), [
-    (False, "monitor"), (True, "overlay"), (True, "disable_selected"), (False, "disable_from_hdmi"),
-])
-def test_hdmi_requires_confirmation_before_opening_and_after_automatic_return(
-        tmp_path, monkeypatch, always_on, return_from):
-    helper_called = threading.Event()
+def test_hdmi_needs_no_confirmation_and_an_assistant_call_turns_it_on(tmp_path, monkeypatch):
+    opened = threading.Event()
 
-    def closed_loop_helper():
-        helper_called.set()
+    def helper_double():
+        opened.set()
         raise BairdError("test_helper", "Device-free HDMI helper.")
 
-    helper = Mock(side_effect=closed_loop_helper)
-    monkeypatch.setattr(capture, "ensure_helper", helper)
+    monkeypatch.setattr(capture, "ensure_helper", helper_double)
     config = Config(data_dir=tmp_path, port=PORT, isolated_instance=True, background=False)
     source = MonitorSource("unused-double", tmp_path, lambda: [MONITOR])
-    Settings(config.settings_path, isolated_instance=True).update({
-        "capture_enabled": True, "capture_always_on": always_on, "monitor_capture": True, "overlay_mode": True,
-    })
-    client_options = {"base_url": f"http://127.0.0.1:{PORT}", "client": ("127.0.0.1", 50000)}
-
-    def make_service():
-        return Services(config, monitor_source=source, read_screen_policy=lambda: ScreenPolicy(False, ()),
-                        confirm_capture=confirm_test_shortcut)
-
-    def make_demand(svc):
-        svc.engine.settings_changed()
-        if not always_on:
-            svc.engine.set_demand("viewer", True)
-        svc.engine.retry_now(manual=True)
-
-    svc = make_service()
-    with TestClient(create_app(config, svc), **client_options) as client:
-        make_demand(svc)
-        assert not svc.engine._run_once()
-        helper.assert_not_called()
-        assert not agent(client, "source_list").json()["active"]
-        assert client.put("/api/settings", json={"capture_enabled": True}).status_code == 403
-        assert agent(client, "settings_set", {"capture_enabled": True}).status_code == 403
-        assert client.put("/api/settings", json={"hdmi_armed": True}).status_code == 403
-        assert agent(client, "settings_set", {"hdmi_armed": True}).status_code == 400
-        assert client.post(CAPTURE_CONTROL).status_code == 403
-        monkeypatch.setattr(svc.sources, "_confirm", lambda *_: False)
-        headers = capture_control_headers(client)
-        ticket = client.post(CAPTURE_CONTROL, headers=headers).json()["ticket"]
-        denied = client.put(CAPTURE_CONTROL, headers=headers, json={"ticket": ticket, "enabled": True})
-        assert denied.status_code == 403 and denied.json()["code"] == "source_approval_required"
-        helper.assert_not_called()
-
-        monkeypatch.setattr(svc.sources, "_confirm", confirm_test_shortcut)
-        set_local_capture(client, True)
-        assert helper_called.wait(3)
-        helper.assert_called_once()
-        assert agent(client, "source_list").json()["active"]
-        if return_from != "disable_from_hdmi":
-            selected = "overlay" if return_from == "overlay" else "monitor"
-            assert agent(client, "source_select", {**SOURCE, "mode": selected}).raise_for_status().json()["mode"] == selected
-        if return_from.startswith("disable_"):
-            toggle = CAPTURE_CONTROL + "?target=monitor_capture"
-            ticket = client.post(toggle, headers=headers).json()["ticket"]
-            result = client.put(toggle, headers=headers, json={"ticket": ticket, "enabled": False})
-            assert result.raise_for_status().json()["active"] is False
-        else:
-            agent(client, "source_select", {"mode": "hdmi"}).raise_for_status()
+    svc = Services(config, monitor_source=source, read_screen_policy=lambda: ScreenPolicy(False, ()),
+                   confirm_capture=lambda *_: pytest.fail("the capture card asked for a confirmation"))
+    with TestClient(create_app(config, svc), base_url=f"http://127.0.0.1:{PORT}", client=("127.0.0.1", 50000)) as client:
         state = agent(client, "source_list").json()
-        assert state["mode"] == "hdmi" and not state["active"]
-        assert svc.settings["capture_enabled"] is True
-        assert svc.settings["hdmi_armed"] is False
-        svc.engine.retry_now(manual=True)
-        assert not svc.engine._run_once()
+        assert state["mode"] == "hdmi" and not state["active"] and not state["requires_confirmation"]
+        client.put("/api/settings", json={"capture_enabled": True}).raise_for_status()
+        assert agent(client, "source_list").json()["active"]
+        assert not opened.is_set()                       # on, and still closed until somebody looks
+        svc.engine.set_demand("viewer", True)
+        assert opened.wait(3)
+        svc.engine.set_demand("viewer", False)
 
-    helper.assert_called_once()
-    restarted = make_service()
-    with TestClient(create_app(config, restarted), **client_options) as client:
-        make_demand(restarted)
-        assert not restarted.engine._run_once()
-        assert restarted.settings["capture_enabled"] is True
+        client.put("/api/settings", json={"capture_enabled": False}).raise_for_status()
         assert not agent(client, "source_list").json()["active"]
-    helper.assert_called_once()
+        assert call_on_source(svc, None, lambda: "seen") == "seen"      # an assistant asks for the live picture
+        assert svc.settings["capture_enabled"] is True
+        assert agent(client, "source_list").json()["active"]
 
 
 @pytest.mark.parametrize("profile_type", ["confirmed", "legacy", "legacy_displays_available"])
@@ -829,8 +778,8 @@ def test_hdmi_authorization_survives_normal_startup(tmp_path, monkeypatch, profi
     else:
         svc = make_service()
         with TestClient(create_app(config, svc), **client_options) as client:
-            set_local_capture(client, True)
-            assert svc.settings["hdmi_armed"] is True
+            client.put("/api/settings", json={"capture_enabled": True}).raise_for_status()
+            assert svc.settings["capture_enabled"] is True
             assert not opened.is_set()
 
     svc = make_service()

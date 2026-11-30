@@ -180,7 +180,7 @@ class CaptureEngine:
         with self._lock:
             if self._local_source is not None:
                 return self._local_source.producer is not None
-            return (not self._uses_hdmi_helper or self._hdmi_armed) and self.settings["capture_enabled"]
+            return self.settings["capture_enabled"]     # the capture card is on whenever capture is
 
     def select_local_source(self, producer: CaptureSource | None = None, *,
                             gate: ScreenGate | None = None) -> None:
