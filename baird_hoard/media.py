@@ -37,6 +37,7 @@ from .capture import CaptureEngine, LocalSource
 from .config import Config, Settings
 from .errors import BairdError
 from .hoard_link.atomic import read_json, write_json_atomic
+from .hoard_link.media.ffmpeg import FFmpeg
 from .native import NO_WINDOW
 from .region import crop_filter, parse_region
 from .tsbuf import TsBuffer
@@ -627,6 +628,7 @@ class Recorder:
         self._lock = threading.RLock()
         self._file = None
         self._interval: int | None = None
+        self._codecs = FFmpeg({"ffmpeg": lib.ffmpeg})
         self._sampler: subprocess.Popen | None = None
         self._sampling_error = ""
         self._segments: list[Path] = []
@@ -670,11 +672,15 @@ class Recorder:
         if self._interval:
             segment = stem.with_suffix(".mp4")
             sampling = f"setpts=PTS-STARTPTS,fps=1/{self._interval}:round=up:eof_action=pass"
+            if self._codecs.has_encoder("libsvtav1"):
+                codec = ["-c:v", "libsvtav1", "-preset", "8", "-crf", "24",
+                         "-svtav1-params", "lp=4:scm=1:pred-struct=1:lookahead=0"]
+            else:
+                codec = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-bf", "0", "-tune", "zerolatency"]
             self._sampler = subprocess.Popen(
                 [self.lib.ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "mpegts", "-i", "pipe:0",
-                 "-map", "0:v:0", "-an", "-vf", sampling, "-c:v", "libx264", "-preset", "veryfast",
-                 "-crf", "18", "-pix_fmt", "yuv420p", "-bf", "0", "-g", str(max(1, 30 // self._interval)),
-                 "-tune", "zerolatency",
+                 "-map", "0:v:0", "-an", "-vf", sampling, *codec, "-pix_fmt", "yuv420p",
+                 "-g", str(max(1, 30 // self._interval)),
                  "-movflags", "+frag_keyframe+empty_moov+default_base_moof", "-frag_duration", "5000000",
                  "-flush_packets", "1", str(segment)],
                 stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=NO_WINDOW,

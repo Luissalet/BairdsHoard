@@ -115,9 +115,12 @@ def test_paused_recording_is_saved_if_source_changes(recording):
         rec.resume()
 
 
-@pytest.mark.parametrize("interval", [1, 2, 10])
-def test_interval_recording_only_stores_sampled_video(recording, interval):
+@pytest.mark.parametrize(("interval", "fallback"), [(1, False), (2, False), (10, False), (2, True)])
+def test_interval_recording_only_stores_sampled_video(recording, interval, fallback, monkeypatch):
     rec, engine, payload, starts, ffprobe = recording
+    if fallback:
+        monkeypatch.setattr(rec._codecs, "has_encoder", lambda name: False)
+    expected_codec = "av1" if rec._codecs.has_encoder("libsvtav1") else "h264"
     engine.feed(payload[:starts[1]])
     active = rec.start(interval_seconds=interval)
     assert active["interval_seconds"] == interval
@@ -137,7 +140,7 @@ def test_interval_recording_only_stores_sampled_video(recording, interval):
         creationflags=NO_WINDOW, timeout=10,
     ))
     video, = data["streams"]
-    assert video["codec_name"] == "h264"
+    assert video["codec_name"] == expected_codec
     assert (video["width"], video["height"]) == (160, 90)
     expected_count = (2 + interval - 1) // interval + (3 + interval - 1) // interval
     assert [float(f["best_effort_timestamp_time"]) for f in data["frames"]] == [
