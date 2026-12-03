@@ -87,6 +87,7 @@ class RereadArgs(NameArg):
 
 class LookFileArgs(NameArg):
     max_side: int = Field(1568, ge=320, le=3840)
+    at_seconds: float = Field(0, ge=0, allow_inf_nan=False, description="Video time in seconds. For interval recordings, returns the sample on screen at that time.")
 
 
 class DeleteArgs(NameArg):
@@ -204,6 +205,15 @@ class CopilotShowArgs(SourceBoundArgs):
     space: Optional[list[float]] = Field(None, min_length=2, max_length=2, description="[width, height] your coordinates are measured on, when it is not your last look.")
 
 
+class RecordingOptions(BaseModel):
+    interval_seconds: int | None = Field(None, strict=True, ge=1, le=60,
+                                         description="Save one video frame every 1 to 60 seconds without audio. Omit for a full recording.")
+
+
+class RecordingStartArgs(SourceBoundArgs, RecordingOptions):
+    pass
+
+
 class RecordingTargetArgs(SourceBoundArgs):
     target: Optional[str] = Field(None, max_length=255, description="Restrict the action to the named active recording.")
 
@@ -307,7 +317,7 @@ def _look_file(svc: Services, a: LookFileArgs) -> dict[str, Any]:
     path = svc.library.path_of(a.name)
     desc = svc.library.describe(path)
     return {**{k: desc[k] for k in ("name", "kind", "path", "width", "height", "duration")},
-            "_image": svc.library.image_for_model(path, a.max_side)}
+            "_image": svc.library.image_for_model(path, a.max_side, at_seconds=a.at_seconds)}
 
 
 def _delete(svc: Services, a: DeleteArgs) -> dict[str, Any]:
@@ -357,8 +367,8 @@ TOOLS: list[Tool] = [
     Tool("clip_save", _d("Save the last N seconds of the selected source as an MP4 clip.",
                          "Instant (copied from memory, no re-encoding).", "clip, últimos segundos, repetición"),
          ClipArgs, ann(draft_safe=True), lambda s, a: s.library.clip(a.seconds), timeout_s=120),
-    Tool("record_start", _d("Start recording the selected source (picture and sound).", synonyms="grabar"),
-         SourceBoundArgs, ann(draft_safe=True), lambda s, a: s.library.recorder.start()),
+    Tool("record_start", _d("Record picture and sound, or sample silent frames with interval_seconds.", synonyms="grabar"),
+         RecordingStartArgs, ann(draft_safe=True), lambda s, a: s.library.recorder.start(interval_seconds=a.interval_seconds)),
     Tool("record_pause", _d("Pause recording. Resume with record_resume for the same target.", synonyms="pausar grabación"),
          RecordingTargetArgs, ann(idempotent=True), lambda s, a: s.library.recorder.pause(target=a.target)),
     Tool("record_resume", _d("Resume the paused recording. Use record_pause to pause again.", synonyms="reanudar grabación"),

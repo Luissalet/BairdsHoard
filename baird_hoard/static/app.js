@@ -351,6 +351,7 @@ async function refreshStatus() {
   const recording = rec.state === 'recording';
   const paused = rec.state === 'paused';
   const activeRecording = recording || paused;
+  $('rec-mode').disabled = pending || activeRecording || rec.state === 'finishing';
   $('btn-rec').disabled = pending || (!live && !activeRecording) || rec.state === 'finishing';
   $('btn-rec').classList.toggle('recording', recording);
   $('rec-label').textContent = activeRecording ? 'Parar' : rec.state === 'finishing' ? 'Guardando…' : 'Grabar';
@@ -367,7 +368,8 @@ async function refreshStatus() {
     const minutesAndSeconds = fmtDur(seconds % 3600).padStart(5, '0');
     timer.textContent = hours ? `${hours}:${minutesAndSeconds}` : minutesAndSeconds;
     const prefix = paused ? captureText('En pausa · ', 'Paused · ') : '';
-    $('rec-time').textContent = `${prefix}${timer.textContent} · ${fmtSize(rec.bytes || 0)}`;
+    const interval = rec.interval_seconds ? ` · 1 imagen/${rec.interval_seconds} s · sin sonido` : '';
+    $('rec-time').textContent = `${prefix}${timer.textContent} · ${fmtSize(rec.bytes || 0)}${interval}`;
   }
   if (state.recWas === 'finishing' && rec.state === 'idle' && rec.last) {
     if (rec.last.error) toast(`La grabación no se pudo convertir: ${rec.last.error}`, 'err');
@@ -626,7 +628,10 @@ async function record() {
   if ($('btn-rec').disabled) return;
   const recording = ['recording', 'paused'].includes(state.status?.recording?.state);
   try {
-    await api(recording ? '/api/record/stop' : '/api/record/start', { method: 'POST' });
+    const interval = Number($('rec-mode').value);
+    await api(recording ? '/api/record/stop' : '/api/record/start', {
+      method: 'POST', body: !recording && interval ? {interval_seconds: interval} : undefined,
+    });
     if (!recording) toast('Grabando. Pulsa R o Parar para terminar.');
     refreshStatus();
   } catch (err) { fail(err); }

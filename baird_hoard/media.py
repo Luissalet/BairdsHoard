@@ -207,6 +207,7 @@ class Library:
                 "modified": datetime.fromtimestamp(st.st_mtime).isoformat(timespec="seconds"),
                 "width": entry.get("width"), "height": entry.get("height"), "duration": entry.get("duration"),
                 "origin": entry.get("origin", "file"), "audio": entry.get("audio"), "enhanced": bool(entry.get("enhanced")),
+                "interval_seconds": entry.get("interval_seconds"),
                 "url": f"/media/{quote(path.name, safe='')}", "thumb": f"/api/thumb/{quote(path.name, safe='')}?v={int(st.st_mtime)}"}
 
     def list(self, kind: str = "all", limit: int = 200) -> list[dict[str, Any]]:
@@ -257,8 +258,10 @@ class Library:
         ff = self._need_ffmpeg()
         args = [ff, "-hide_banner", "-loglevel", "error", "-y"]
         if path.suffix.lower() in VIDEO_EXT:
-            dur = self.describe(path).get("duration") or 0
-            args += ["-ss", f"{min(1.0, max(0.0, dur / 2)):.2f}"]
+            info = self.describe(path)
+            if not info.get("interval_seconds"):
+                dur = info.get("duration") or 0
+                args += ["-ss", f"{min(1.0, max(0.0, dur / 2)):.2f}"]
         args += ["-i", str(path), "-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "4", str(thumb)]
         proc = self._run(args, timeout=30)
         if proc.returncode != 0 or not thumb.is_file():
@@ -594,11 +597,21 @@ class Library:
         subprocess.Popen(["explorer", str(self.folder)], creationflags=NO_WINDOW)
         return {"shown": str(self.folder)}
 
-    def image_for_model(self, path: Path, max_side: int = 1568) -> dict[str, str]:
+    def image_for_model(self, path: Path, max_side: int = 1568, *, at_seconds: float = 0) -> dict[str, str]:
         """A JPEG of ``path`` no larger than ``max_side`` (what an assistant sees), base64."""
         import base64
         ff = self._need_ffmpeg()
-        proc = self._run([ff, "-hide_banner", "-loglevel", "error", "-i", str(path), "-frames:v", "1", "-vf",
+        seek = []
+        if at_seconds:
+            if path.suffix.lower() not in VIDEO_EXT:
+                raise BairdError("invalid", "A timestamp requires a video.")
+            info = self.describe(path)
+            if info.get("duration") and at_seconds >= info["duration"]:
+                raise BairdError("invalid", "The timestamp is beyond the end of the video.")
+            interval = info.get("interval_seconds")
+            sample_time = (at_seconds // interval) * interval if interval else at_seconds
+            seek = ["-ss", str(sample_time)]
+        proc = self._run([ff, "-hide_banner", "-loglevel", "error", *seek, "-i", str(path), "-frames:v", "1", "-vf",
                           f"scale='min({max_side},iw)':'min({max_side},ih)':force_original_aspect_ratio=decrease",
                           "-q:v", "3", "-f", "image2", "-c:v", "mjpeg", "pipe:1"], timeout=20)
         if proc.returncode != 0 or not proc.stdout:
@@ -613,6 +626,9 @@ class Recorder:
         self.lib = lib
         self._lock = threading.RLock()
         self._file = None
+        self._interval: int | None = None
+        self._sampler: subprocess.Popen | None = None
+        self._sampling_error = ""
         self._segments: list[Path] = []
         self._target: Optional[Path] = None
         self._started = 0.0
@@ -635,7 +651,11 @@ class Recorder:
         with self._lock:
             out: dict[str, Any] = {"state": self.state, "message": self.message, "last": self.last}
             if self.state in ("recording", "paused"):
-                out.update(seconds=round(self._seconds(), 1), bytes=self._bytes, can_pause=self._reader is None,
+                size = self._bytes
+                if self._interval:
+                    size = sum(p.stat().st_size for p in self._segments if p.exists())
+                out.update(seconds=round(self._seconds(), 1), bytes=size, interval_seconds=self._interval,
+                           can_pause=self._reader is None,
                            target=self._target.name if self._target else None)
             return out
 
@@ -646,8 +666,23 @@ class Recorder:
         return self.lib.stage.buffer if self._enhanced else self.lib.buffer
 
     def _open_segment(self) -> Path:
-        segment = self.lib.config.work_dir / f"rec-{uuid.uuid4().hex[:8]}.ts"
-        self._file = segment.open("wb")
+        stem = self.lib.config.work_dir / f"rec-{uuid.uuid4().hex}"
+        if self._interval:
+            segment = stem.with_suffix(".mp4")
+            sampling = f"setpts=PTS-STARTPTS,fps=1/{self._interval}:round=up:eof_action=pass"
+            self._sampler = subprocess.Popen(
+                [self.lib.ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "mpegts", "-i", "pipe:0",
+                 "-map", "0:v:0", "-an", "-vf", sampling, "-c:v", "libx264", "-preset", "veryfast",
+                 "-crf", "18", "-pix_fmt", "yuv420p", "-bf", "0", "-g", str(max(1, 30 // self._interval)),
+                 "-tune", "zerolatency",
+                 "-movflags", "+frag_keyframe+empty_moov+default_base_moof", "-frag_duration", "5000000",
+                 "-flush_packets", "1", str(segment)],
+                stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=NO_WINDOW,
+            )
+            self._file = self._sampler.stdin
+        else:
+            segment = stem.with_suffix(".ts")
+            self._file = segment.open("wb")
         self._segments.append(segment)
         return segment
 
@@ -658,8 +693,18 @@ class Recorder:
                 f.close()
             except OSError as exc:
                 self.message = f"Writing failed: {exc}"
+        if self._sampler is not None:
+            sampler, self._sampler = self._sampler, None
+            try:
+                status = sampler.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                sampler.kill()
+                status = sampler.wait()
+            if status:
+                self._sampling_error = f"Interval recording encoder exited with code {status}."
 
-    def start(self, *, read_stream: Optional[Callable[[Path, Path, threading.Event], None]] = None) -> dict[str, Any]:
+    def start(self, *, interval_seconds: int | None = None,
+              read_stream: Optional[Callable[[Path, Path, threading.Event], None]] = None) -> dict[str, Any]:
         with self.lib.engine.request():
             self.lib.engine.wait_for_picture()
             use_enhanced, note = False, ""
@@ -677,10 +722,19 @@ class Recorder:
                 self._enhanced = use_enhanced
                 head, self._from = self._buffer().tail()
                 self._encoder = self.lib.engine.snapshot()["encoder"]
-                self._target = self.lib._new_path("Grabación", ".mp4")
+                self._interval = interval_seconds
+                self._sampling_error = ""
+                self._target = self.lib._new_path("Intervalos" if interval_seconds else "Grabación", ".mp4")
                 self._segments = []
-                segment = self._open_segment()
-                self._file.write(head)
+                try:
+                    segment = self._open_segment()
+                    self._file.write(head)
+                except OSError as exc:
+                    self._close_segment()
+                    self._target = None
+                    for part in self._segments:
+                        part.unlink(missing_ok=True)
+                    raise BairdError("unavailable", f"Could not start recording: {exc}") from exc
                 self._end_of_stream = threading.Event()
                 self._reader = None
                 if read_stream is not None:
@@ -812,20 +866,28 @@ class Recorder:
                     manifest.write_text("ffconcat version 1.0\n" + "".join(f"file '{p.name}'\n" for p in segments),
                                         encoding="ascii")
                     inputs = ["-f", "concat", "-safe", "1", "-i", str(manifest)]
+                if self._sampling_error:
+                    raise OSError(self._sampling_error)
+                audio = ["-an"] if self._interval else ["-map", "0:a?", "-bsf:a", "aac_adtstoasc"]
                 proc = self.lib._run([ff, "-hide_banner", "-loglevel", "error", "-y", "-fflags", "+genpts", *inputs,
-                                      "-map", "0:v:0", "-map", "0:a?", "-c", "copy", "-bsf:a", "aac_adtstoasc",
+                                      "-map", "0:v:0", *audio, "-c", "copy",
                                       "-movflags", "+faststart", str(target)], timeout=3600)
                 if proc.returncode == 0 and target is not None and target.is_file():
                     # Keep the file out of library scans until its recording metadata is saved.
+                    metadata = self.lib._probe(target)
+                    if self._interval:
+                        metadata.update(interval_seconds=self._interval, audio=False)
                     result = self.lib._remember(target, origin="recording", enhanced=True if enhanced else None,
-                                                **self.lib._probe(target), probed=True)
+                                                **metadata, probed=True)
                     saved = True
                     for part in segments:
                         part.unlink(missing_ok=True)
                     segments[0].with_suffix(".ffconcat").unlink(missing_ok=True)
                 else:
                     target.unlink(missing_ok=True)
-                    if len(segments) == 1:
+                    if self._interval:
+                        result = {"parts": [str(part) for part in segments]}
+                    elif len(segments) == 1:
                         keep = target.with_suffix(".ts")
                         os.replace(segments[0], keep)
                         result = {"name": keep.name}

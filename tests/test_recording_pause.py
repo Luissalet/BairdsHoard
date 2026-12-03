@@ -113,3 +113,39 @@ def test_paused_recording_is_saved_if_source_changes(recording):
     assert not engine.demands
     with pytest.raises(BairdError, match="There is no paused recording"):
         rec.resume()
+
+
+@pytest.mark.parametrize("interval", [1, 2, 10])
+def test_interval_recording_only_stores_sampled_video(recording, interval):
+    rec, engine, payload, starts, ffprobe = recording
+    engine.feed(payload[:starts[1]])
+    active = rec.start(interval_seconds=interval)
+    assert active["interval_seconds"] == interval
+    engine.feed(payload[starts[1]:starts[2]])
+    rec.pause()
+    parts = list(rec.lib.config.work_dir.glob("rec-*"))
+    assert len(parts) == 1 and parts[0].suffix == ".mp4"
+    assert 0 < parts[0].stat().st_size < starts[2]
+    engine.feed(payload[starts[2]:starts[3]])
+    rec.resume()
+    engine.feed(payload[starts[3]:])
+    rec.stop()
+    result = wait_until(lambda: rec.status()["last"] if rec.state == "idle" else None)
+    assert result["audio"] is False and result["interval_seconds"] == interval
+    data = json.loads(subprocess.check_output(
+        [ffprobe, "-v", "error", "-show_streams", "-show_frames", "-of", "json", result["path"]],
+        creationflags=NO_WINDOW, timeout=10,
+    ))
+    video, = data["streams"]
+    assert video["codec_name"] == "h264"
+    assert (video["width"], video["height"]) == (160, 90)
+    expected_count = (2 + interval - 1) // interval + (3 + interval - 1) // interval
+    assert [float(f["best_effort_timestamp_time"]) for f in data["frames"]] == [
+        i * interval for i in range(expected_count)
+    ]
+    assert not list(rec.lib.config.work_dir.glob("rec-*"))
+    assert rec.lib.thumbnail(result["name"]).is_file()
+    path = rec.lib.path_of(result["name"])
+    first = rec.lib.image_for_model(path)
+    assert rec.lib.image_for_model(path, at_seconds=interval - 0.1) == first
+    assert rec.lib.image_for_model(path, at_seconds=interval) != first

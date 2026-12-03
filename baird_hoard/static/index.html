@@ -64,6 +64,15 @@
         <button class="btn big" id="btn-zone" title="Capturar solo una zona: arrastra un rectángulo sobre el directo (Z)"><span class="ico">▢</span> Zona <kbd>Z</kbd></button>
         <button class="btn big" id="btn-clip" title="Guardar los últimos segundos (B)"><span class="ico">⟲</span> <span id="clip-label">Últimos 30 s</span> <kbd>B</kbd></button>
         <div class="rec-control">
+          <select class="btn" id="rec-mode" aria-label="Tipo de grabación">
+            <option value="">Vídeo con sonido</option>
+            <optgroup label="Por intervalos · sin sonido">
+              <option value="1">1 imagen por segundo</option>
+              <option value="2">1 imagen cada 2 s</option>
+              <option value="5">1 imagen cada 5 s</option>
+              <option value="10">1 imagen cada 10 s</option>
+            </optgroup>
+          </select>
           <button class="btn big" id="btn-rec" title="Grabar (R)"><span class="ico rec-ico">●</span> <span id="rec-label">Grabar</span> <kbd>R</kbd></button>
           <button class="btn big" id="btn-rec-pause" hidden>Pausar</button>
           <span class="rec-timer" id="rec-timer" role="timer" aria-label="Tiempo de grabación" title="Tiempo de grabación" hidden>00:00</span>

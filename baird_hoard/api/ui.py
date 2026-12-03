@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from ..agent_sources import CONTROL_LIFETIME, ControlTarget, ProfileSources, activation_required
-from ..agent_tools import TOOLS_BY_NAME
+from ..agent_tools import RecordingOptions, TOOLS_BY_NAME
 from ..document_review import original_view
 from ..errors import BairdError
 from ..hoard_link import family
@@ -179,8 +179,8 @@ def clip(request: Request, body: ClipBody | None = None):
 
 
 @router.post("/api/record/start")
-def record_start(request: Request):
-    return services(request).library.recorder.start()
+def record_start(request: Request, body: RecordingOptions | None = None):
+    return services(request).library.recorder.start(interval_seconds=body.interval_seconds if body else None)
 
 
 @router.post("/api/record/pause")
