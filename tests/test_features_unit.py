@@ -11,7 +11,7 @@ import httpx
 import pytest
 
 from baird_hoard.errors import BairdError
-from baird_hoard.hotkeys import normalize_hotkey, parse_hotkey, call_app
+from baird_hoard.hotkeys import normalize_hotkey, parse_hotkey, call_app, dispatch
 from baird_hoard.ocr import OcrIndex, fold, snippet
 from baird_hoard.region import crop_filter, parse_region
 from baird_hoard.watch import WatchEngine, changed_percent, clean_rule
@@ -69,6 +69,29 @@ def test_hotkey_helper_calls_the_app():
         srv.shutdown()
     assert call_app(1, "/api/snapshot", timeout=2)["ok"] is False
 
+
+@pytest.mark.parametrize(("action", "state", "route", "payload"), [
+    ("record", "idle", "/api/record/start", {}),
+    ("record", "recording", "/api/record/stop", {}),
+    ("record", "paused", "/api/record/stop", {}),
+    ("record", "finishing", None, {}),
+    ("help", "", "/copilot/user", {"action": "help"}),
+    ("next", "", "/copilot/user", {"action": "next"}),
+    ("snapshot", "", "/api/snapshot", {}),
+])
+def test_accessory_shortcuts(monkeypatch, action, state, route, payload):
+    posts = []
+
+    def request(port, path, *, method="POST", payload=None):
+        if method == "GET":
+            assert path == "/api/status"
+            return {"ok": True, "body": {"recording": {"state": state}}}
+        posts.append((path, payload or {}))
+        return {"ok": True}
+
+    monkeypatch.setattr("baird_hoard.hotkeys.call_app", request)
+    assert dispatch(5232, action)["ok"] == bool(route)
+    assert posts == ([(route, payload)] if route else [])
 
 # ---------------------------------------------------------------- the watcher
 

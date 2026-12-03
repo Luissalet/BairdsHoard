@@ -101,6 +101,24 @@ def test_recording(client):
     assert rec["last"]["name"].startswith("Grabación") and rec["last"]["duration"] >= 2
 
 
+def test_change_recording_samples_distinct_screens(client):
+    started = client.post("/api/record/start", json={"change": True}).json()
+    assert started["state"] == "recording" and started["sampling"] == "change"
+    assert started["interval_seconds"] is None
+    time.sleep(2.5)
+    client.post("/api/record/stop")
+    deadline = time.time() + 30
+    while time.time() < deadline:
+        rec = client.get("/api/status").json()["recording"]
+        if rec["state"] == "idle" and rec["last"]:
+            break
+        time.sleep(0.3)
+    assert not rec["last"].get("error"), rec["last"]
+    assert rec["last"]["name"].startswith("Pantallas")
+    item = next(i for i in client.get("/api/media").json()["items"] if i["name"] == rec["last"]["name"])
+    assert item.get("sampling") == "change" and not item.get("audio")
+
+
 def test_live_websocket_sends_init_and_fragments(client):
     with client.websocket_connect("ws://127.0.0.1:5232/api/live") as ws:
         first = ws.receive_json()

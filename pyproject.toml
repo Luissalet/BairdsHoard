@@ -22,7 +22,7 @@ bairds-hoard = "baird_hoard.__main__:main"
 include = ["baird_hoard*"]
 
 [tool.setuptools.package-data]
-baird_hoard = ["static/**/*"]
+baird_hoard = ["static/**/*", "bluetooth_probe.ps1"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

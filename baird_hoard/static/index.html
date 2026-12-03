@@ -66,6 +66,7 @@
         <div class="rec-control">
           <select class="btn" id="rec-mode" aria-label="Tipo de grabación">
             <option value="">Vídeo con sonido</option>
+            <option value="change">Solo cambios de pantalla · sin sonido</option>
             <optgroup label="Por intervalos · sin sonido">
               <option value="1">1 imagen por segundo</option>
               <option value="2">1 imagen cada 2 s</option>
@@ -187,6 +188,8 @@
       <label class="row switch"><input type="checkbox" name="capture_always_on"> <span>Captura siempre activa <small>(opcional. Las reaperturas repetidas del controlador antiguo contribuyeron al pantallazo azul del 12 de noviembre)</small></span></label>
       <label class="row"><span>Capturadora</span><select name="device" id="sel-device"></select></label>
       <button class="btn" id="btn-devices" type="button">Buscar capturadoras</button>
+      <button class="btn" id="btn-bluetooth-probe" type="button">Probar nombres Bluetooth</button>
+      <p id="bluetooth-probe-result" role="status" hidden></p>
       <label class="row"><span>Audio</span>
         <select name="audio_input"><option value="hdmi">HDMI (el sonido del ordenador)</option><option value="line">Entrada de línea (3,5 mm)</option></select></label>
       <label class="row"><span>Formato de captura</span>

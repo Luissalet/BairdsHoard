@@ -268,6 +268,7 @@ class CopilotShowArgs(SourceBoundArgs):
 class RecordingOptions(BaseModel):
     interval_seconds: int | None = Field(None, strict=True, ge=1, le=60,
                                          description="Save one video frame every 1 to 60 seconds without audio. Omit for a full recording.")
+    change: bool = Field(False, description="Save a frame only when the screen changes: each distinct screen once, silent, independent of the source's pace. Best for reading a document or a slowly changing screen; ignores interval_seconds.")
 
 
 class RecordingStartArgs(SourceBoundArgs, RecordingOptions):
@@ -427,8 +428,8 @@ TOOLS: list[Tool] = [
     Tool("clip_save", _d("Save the last N seconds of the selected source as an MP4 clip.",
                          "Instant (copied from memory, no re-encoding).", "clip, últimos segundos, repetición"),
          ClipArgs, ann(draft_safe=True), lambda s, a: s.library.clip(a.seconds), timeout_s=120),
-    Tool("record_start", _d("Record picture and sound, or sample silent frames with interval_seconds.", synonyms="grabar"),
-         RecordingStartArgs, ann(draft_safe=True), lambda s, a: s.library.recorder.start(interval_seconds=a.interval_seconds)),
+    Tool("record_start", _d("Record picture and sound, sample silent frames with interval_seconds, or keep each distinct screen with change=true.", synonyms="grabar"),
+         RecordingStartArgs, ann(draft_safe=True), lambda s, a: s.library.recorder.start(interval_seconds=a.interval_seconds, change=a.change)),
     Tool("record_pause", _d("Pause recording. Resume with record_resume for the same target.", synonyms="pausar grabación"),
          RecordingTargetArgs, ann(idempotent=True), lambda s, a: s.library.recorder.pause(target=a.target)),
     Tool("record_resume", _d("Resume the paused recording. Use record_pause to pause again.", synonyms="reanudar grabación"),

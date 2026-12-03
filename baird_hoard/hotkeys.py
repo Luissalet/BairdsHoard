@@ -1,9 +1,10 @@
-"""Global shortcuts for screenshot and clip, usable while another window has the focus.
+"""Global shortcuts for capture, recording and guidance while another window has the focus.
 
 Baird runs from the Hub as a web app, so the shortcuts live in a small helper process, started and stopped with the
 app (``python -m baird_hoard.hotkeys``). It registers the combinations with the Windows ``RegisterHotKey`` call (no
 keyboard hook, nothing to install, no permission to grant), and when one is pressed it asks the running app to do
-what the button does (``POST /api/snapshot`` or ``/api/clip``). The helper writes ``hotkeys-status.json`` so the
+what the button does. A profile can add accessory shortcuts in ``hotkey-buttons.json`` next to the status file,
+mapping record, next, help and snapshot to key combinations. The helper writes ``hotkeys-status.json`` so the
 settings can say which combinations are registered and what the last press did.
 
 This module only imports the standard library, so the settings can validate a combination without Windows."""
@@ -71,6 +72,7 @@ def normalize_hotkey(text: str) -> str:
 # ---------------------------------------------------------------- the helper process
 
 ACTIONS = {"shot": ("/api/snapshot", "Captura"), "clip": ("/api/clip", "Clip")}
+BUTTON_LABELS = {"record": "Grabar", "next": "Sigue", "help": "Ayuda", "snapshot": "Captura"}
 
 
 def write_status(path: Optional[Path], data: dict[str, Any]) -> None:
@@ -92,14 +94,17 @@ def read_status(path: Path) -> dict[str, Any]:
         return {}
 
 
-def call_app(port: int, route: str, timeout: float = 90.0) -> dict[str, Any]:
-    """POST ``route`` to the running app; ``{ok, name?, error?}``."""
-    request = urllib.request.Request(f"http://127.0.0.1:{port}{route}", data=b"{}", method="POST",
+def call_app(port: int, route: str, timeout: float = 90.0, *, payload: dict | None = None,
+             method: str = "POST") -> dict[str, Any]:
+    data = json.dumps(payload or {}).encode() if method == "POST" else None
+    request = urllib.request.Request(f"http://127.0.0.1:{port}{route}", data=data, method=method,
                                      headers={"Content-Type": "application/json"})
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
         with opener.open(request, timeout=timeout) as resp:
             body = json.loads(resp.read().decode("utf-8") or "{}")
+        if method == "GET":
+            return {"ok": True, "body": body}
         return {"ok": True, "name": body.get("name", "")}
     except urllib.error.HTTPError as exc:
         try:
@@ -109,6 +114,23 @@ def call_app(port: int, route: str, timeout: float = 90.0) -> dict[str, Any]:
         return {"ok": False, "error": str(body.get("error") or f"HTTP {exc.code}")[:200]}
     except (OSError, ValueError) as exc:
         return {"ok": False, "error": f"{type(exc).__name__}: {exc}"[:200]}
+
+
+def dispatch(port: int, action: str) -> dict[str, Any]:
+    if action in ("next", "help"):
+        return call_app(port, "/copilot/user", payload={"action": action})
+    if action == "record":
+        status = call_app(port, "/api/status", method="GET")
+        if not status["ok"]:
+            return status
+        state = status["body"].get("recording", {}).get("state")
+        if state == "idle":
+            return call_app(port, "/api/record/start")
+        if state in ("recording", "paused"):
+            return call_app(port, "/api/record/stop")
+        return {"ok": False, "error": f"Estado de grabación: {state}"}
+    route, _ = ACTIONS["shot" if action == "snapshot" else action]
+    return call_app(port, route)
 
 
 def run(port: int, combos: dict[str, str], status_path: Optional[Path] = None) -> int:
@@ -145,8 +167,8 @@ def run(port: int, combos: dict[str, str], status_path: Optional[Path] = None) -
         if msg.message != WM_HOTKEY or msg.wParam not in ids:
             continue
         action = ids[msg.wParam]
-        route, label = ACTIONS[action]
-        result = call_app(port, route)
+        label = BUTTON_LABELS[action] if action in BUTTON_LABELS else ACTIONS[action][1]
+        result = dispatch(port, action)
         state["last"] = {"action": action, "label": label, "at": time.time(), **result}
         write_status(status_path, state)
         try:
@@ -211,7 +233,11 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--clip", default="")
     args = ap.parse_args(argv)
     combos = {k: v for k, v in (("shot", args.shot), ("clip", args.clip)) if v}
-    return run(args.port, combos, Path(args.status) if args.status else None)
+    status_path = Path(args.status) if args.status else None
+    if status_path:
+        buttons = read_status(status_path.with_name("hotkey-buttons.json"))
+        combos.update({action: buttons[action] for action in BUTTON_LABELS if buttons.get(action)})
+    return run(args.port, combos, status_path)
 
 
 if __name__ == "__main__":

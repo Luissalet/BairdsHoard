@@ -368,7 +368,8 @@ async function refreshStatus() {
     const minutesAndSeconds = fmtDur(seconds % 3600).padStart(5, '0');
     timer.textContent = hours ? `${hours}:${minutesAndSeconds}` : minutesAndSeconds;
     const prefix = paused ? captureText('En pausa · ', 'Paused · ') : '';
-    const interval = rec.interval_seconds ? ` · 1 imagen/${rec.interval_seconds} s · sin sonido` : '';
+    const interval = rec.interval_seconds ? ` · 1 imagen/${rec.interval_seconds} s · sin sonido`
+      : rec.sampling === 'change' ? ' · solo cambios · sin sonido' : '';
     $('rec-time').textContent = `${prefix}${timer.textContent} · ${fmtSize(rec.bytes || 0)}${interval}`;
   }
   if (state.recWas === 'finishing' && rec.state === 'idle' && rec.last) {
@@ -628,9 +629,10 @@ async function record() {
   if ($('btn-rec').disabled) return;
   const recording = ['recording', 'paused'].includes(state.status?.recording?.state);
   try {
-    const interval = Number($('rec-mode').value);
+    const mode = $('rec-mode').value;
+    const body = mode === 'change' ? {change: true} : (Number(mode) ? {interval_seconds: Number(mode)} : undefined);
     await api(recording ? '/api/record/stop' : '/api/record/start', {
-      method: 'POST', body: !recording && interval ? {interval_seconds: interval} : undefined,
+      method: 'POST', body: !recording && body ? body : undefined,
     });
     if (!recording) toast('Grabando. Pulsa R o Parar para terminar.');
     refreshStatus();
@@ -1052,6 +1054,25 @@ function showDevices(names, current) {
   if (![...sel.options].some((option) => option.value === current)) sel.add(new Option(current, current));
   sel.value = current;
 }
+
+$('btn-bluetooth-probe').addEventListener('click', async (event) => {
+  const button = event.currentTarget;
+  const out = $('bluetooth-probe-result');
+  button.disabled = true;
+  out.hidden = false;
+  out.textContent = 'Probando la emisión de los dos nombres. Abre la búsqueda Bluetooth del portátil para comprobar si aparecen durante los próximos 20 segundos.';
+  try {
+    const { results } = await api('/api/bluetooth/probe', { method: 'POST' });
+    out.textContent = results.map(({ name, state, code }) => {
+      const states = { Started: 'emisión iniciada', Rejected: 'Windows rechazó el anuncio', Aborted: 'emisión interrumpida', Waiting: 'en espera' };
+      return name + ' — ' + (states[state] || state) + (code ? ' (' + code + ')' : '');
+    }).join(' · ');
+  } catch (error) {
+    out.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
 
 $('btn-devices').addEventListener('click', async () => {
   try { const data = await api('/api/devices'); showDevices(data.devices, $('sel-device').value); }
@@ -1533,8 +1554,10 @@ function trackWatchAndHotkeys(st) {
   if (state.hotkeyAt === undefined) state.hotkeyAt = last ? last.at : null;
   else if (last && last.at !== state.hotkeyAt) {
     state.hotkeyAt = last.at;
-    if (last.ok) { toast(`${last.label} guardada con el atajo.`, 'ok'); markFresh(last.name); }
-    else toast(`El atajo no pudo guardar: ${last.error}`, 'err');
+    if (last.ok) {
+      toast(`Atajo de Baird · ${last.label}`, 'ok');
+      if (last.name) markFresh(last.name);
+    } else toast(`${last.label}: ${last.error}`, 'err');
     refreshList(true);
   }
 }
@@ -1543,8 +1566,9 @@ function describeHotkeys(hk) {
   const note = $('hotkey-note');
   if (!hk || !hk.enabled) { note.textContent = 'Los atajos globales están desactivados.'; return; }
   if (hk.error) { note.textContent = hk.error; return; }
+  const labels = { shot: 'Captura', clip: 'Clip', record: 'Grabar', next: 'Sigue', help: 'Ayuda', snapshot: 'Captura' };
   const parts = Object.entries(hk.registered || {}).map(([k, v]) =>
-    `${k === 'shot' ? 'Captura' : 'Clip'} ${v.combo}: ${v.ok ? 'activo' : v.error}`);
+    `${labels[k] || k} ${v.combo}: ${v.ok ? 'activo' : v.error}`);
   note.textContent = hk.running ? (parts.join(' · ') || 'Arrancando el ayudante…') : 'El ayudante de atajos no está en marcha (se arranca con la app).';
 }
 

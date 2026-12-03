@@ -5,7 +5,12 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
+import os
+import subprocess
+import threading
 import time
+from pathlib import Path
 from secrets import token_urlsafe
 from typing import Any, Optional
 from urllib.parse import quote, urlsplit
@@ -28,6 +33,7 @@ from .deps import services, tool
 router = APIRouter()
 CONTROL_COOKIE = "baird_capture_ui"
 CONTROL_PATH = "/api/settings/capture-control"
+_bluetooth_probe_lock = threading.Lock()
 
 
 class CallBody(BaseModel):
@@ -180,7 +186,8 @@ def clip(request: Request, body: ClipBody | None = None):
 
 @router.post("/api/record/start")
 def record_start(request: Request, body: RecordingOptions | None = None):
-    return services(request).library.recorder.start(interval_seconds=body.interval_seconds if body else None)
+    return services(request).library.recorder.start(interval_seconds=body.interval_seconds if body else None,
+                                                     change=bool(body.change) if body else False)
 
 
 @router.post("/api/record/pause")
@@ -409,6 +416,26 @@ def capture_confirmation(request: Request, body: CaptureTicketBody, target: Cont
         raise activation_required()
     key = services(request).sources.capture_confirmation_key(session=session, ticket=body.ticket)
     return JSONResponse({"key": key}, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/api/bluetooth/probe")
+def bluetooth_probe():
+    """Briefly advertise the two viewer names using the default Windows radio."""
+    if os.name != "nt":
+        raise BairdError("unavailable", "Esta prueba requiere Bluetooth de Windows.")
+    if not _bluetooth_probe_lock.acquire(blocking=False):
+        raise BairdError("busy", "Ya hay una prueba Bluetooth en curso.")
+    try:
+        source = Path(__file__).resolve().parents[1] / "bluetooth_probe.ps1"
+        shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        output = subprocess.run([str(shell), "-NoProfile", "-NonInteractive", "-Command",
+                                 source.read_text(encoding="utf-8")], capture_output=True,
+                                timeout=40, creationflags=subprocess.CREATE_NO_WINDOW, check=True)
+        return {"results": json.loads(output.stdout)}
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        raise BairdError("unavailable", "Windows no pudo completar la prueba Bluetooth.") from exc
+    finally:
+        _bluetooth_probe_lock.release()
 
 
 @router.get("/api/devices")

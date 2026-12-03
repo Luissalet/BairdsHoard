@@ -208,7 +208,7 @@ class Library:
                 "modified": datetime.fromtimestamp(st.st_mtime).isoformat(timespec="seconds"),
                 "width": entry.get("width"), "height": entry.get("height"), "duration": entry.get("duration"),
                 "origin": entry.get("origin", "file"), "audio": entry.get("audio"), "enhanced": bool(entry.get("enhanced")),
-                "interval_seconds": entry.get("interval_seconds"),
+                "interval_seconds": entry.get("interval_seconds"), "sampling": entry.get("sampling"),
                 "url": f"/media/{quote(path.name, safe='')}", "thumb": f"/api/thumb/{quote(path.name, safe='')}?v={int(st.st_mtime)}"}
 
     def list(self, kind: str = "all", limit: int = 200) -> list[dict[str, Any]]:
@@ -260,7 +260,7 @@ class Library:
         args = [ff, "-hide_banner", "-loglevel", "error", "-y"]
         if path.suffix.lower() in VIDEO_EXT:
             info = self.describe(path)
-            if not info.get("interval_seconds"):
+            if not (info.get("interval_seconds") or info.get("sampling")):
                 dur = info.get("duration") or 0
                 args += ["-ss", f"{min(1.0, max(0.0, dur / 2)):.2f}"]
         args += ["-i", str(path), "-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "4", str(thumb)]
@@ -629,7 +629,7 @@ class Recorder:
         self.lib = lib
         self._lock = threading.RLock()
         self._file = None
-        self._interval: int | None = None
+        self._sample: Optional[dict[str, Any]] = None   # None | {"mode": "interval", "seconds": N} | {"mode": "change"}
         self._codecs = FFmpeg({"ffmpeg": lib.ffmpeg})
         self._sampler: subprocess.Popen | None = None
         self._sampling_error = ""
@@ -656,9 +656,11 @@ class Recorder:
             out: dict[str, Any] = {"state": self.state, "message": self.message, "last": self.last}
             if self.state in ("recording", "paused"):
                 size = self._bytes
-                if self._interval:
+                if self._sample:
                     size = sum(p.stat().st_size for p in self._segments if p.exists())
-                out.update(seconds=round(self._seconds(), 1), bytes=size, interval_seconds=self._interval,
+                out.update(seconds=round(self._seconds(), 1), bytes=size,
+                           interval_seconds=self._sample.get("seconds") if self._sample else None,
+                           sampling=self._sample["mode"] if self._sample else None,
                            can_pause=self._reader is None,
                            target=self._target.name if self._target else None)
             return out
@@ -671,9 +673,20 @@ class Recorder:
 
     def _open_segment(self) -> Path:
         stem = self.lib.config.work_dir / f"rec-{uuid.uuid4().hex}"
-        if self._interval:
+        if self._sample:
             segment = stem.with_suffix(".mp4")
-            sampling = f"setpts=PTS-STARTPTS,fps=1/{self._interval}:round=up:eof_action=pass"
+            rate: list[str] = []
+            if self._sample["mode"] == "change":
+                # Keep only frames that differ from the last kept one: each distinct screen is
+                # saved once, whatever the reader's pace, and static spans (a held page, a lock
+                # screen) collapse to one frame. Independent of any timing on the source.
+                sampling = "setpts=PTS-STARTPTS,fps=5,mpdecimate=hi=768:lo=320:frac=0.33,setpts=N/TB"
+                rate = ["-r", "1", "-fps_mode", "cfr"]
+                gop = "30"
+            else:
+                interval = int(self._sample["seconds"])
+                sampling = f"setpts=PTS-STARTPTS,fps=1/{interval}:round=up:eof_action=pass"
+                gop = str(max(1, 30 // interval))
             if self._codecs.has_encoder("libsvtav1"):
                 codec = ["-c:v", "libsvtav1", "-preset", "8", "-crf", "24",
                          "-svtav1-params", "lp=4:scm=1:pred-struct=1:lookahead=0"]
@@ -681,8 +694,8 @@ class Recorder:
                 codec = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-bf", "0", "-tune", "zerolatency"]
             self._sampler = subprocess.Popen(
                 [self.lib.ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "mpegts", "-i", "pipe:0",
-                 "-map", "0:v:0", "-an", "-vf", sampling, *codec, "-pix_fmt", "yuv420p",
-                 "-g", str(max(1, 30 // self._interval)),
+                 "-map", "0:v:0", "-an", "-vf", sampling, *rate, *codec, "-pix_fmt", "yuv420p",
+                 "-g", gop,
                  "-movflags", "+frag_keyframe+empty_moov+default_base_moof", "-frag_duration", "5000000",
                  "-flush_packets", "1", str(segment)],
                 stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=NO_WINDOW,
@@ -709,10 +722,16 @@ class Recorder:
                 sampler.kill()
                 status = sampler.wait()
             if status:
-                self._sampling_error = f"Interval recording encoder exited with code {status}."
+                self._sampling_error = f"Sampled recording encoder exited with code {status}."
 
-    def start(self, *, interval_seconds: int | None = None,
+    def start(self, *, interval_seconds: int | None = None, change: bool = False,
               read_stream: Optional[Callable[[Path, Path, threading.Event], None]] = None) -> dict[str, Any]:
+        sample: Optional[dict[str, Any]] = None
+        if read_stream is None:
+            if change:
+                sample = {"mode": "change"}
+            elif interval_seconds:
+                sample = {"mode": "interval", "seconds": int(interval_seconds)}
         with self.lib.engine.request():
             self.lib.engine.wait_for_picture()
             use_enhanced, note = False, ""
@@ -730,9 +749,10 @@ class Recorder:
                 self._enhanced = use_enhanced
                 head, self._from = self._buffer().tail()
                 self._encoder = self.lib.engine.snapshot()["encoder"]
-                self._interval = interval_seconds
+                self._sample = sample
                 self._sampling_error = ""
-                self._target = self.lib._new_path("Intervalos" if interval_seconds else "Grabación", ".mp4")
+                label = {"change": "Pantallas", "interval": "Intervalos"}.get(sample["mode"]) if sample else "Grabación"
+                self._target = self.lib._new_path(label, ".mp4")
                 self._segments = []
                 try:
                     segment = self._open_segment()
@@ -876,15 +896,17 @@ class Recorder:
                     inputs = ["-f", "concat", "-safe", "1", "-i", str(manifest)]
                 if self._sampling_error:
                     raise OSError(self._sampling_error)
-                audio = ["-an"] if self._interval else ["-map", "0:a?", "-bsf:a", "aac_adtstoasc"]
+                audio = ["-an"] if self._sample else ["-map", "0:a?", "-bsf:a", "aac_adtstoasc"]
                 proc = self.lib._run([ff, "-hide_banner", "-loglevel", "error", "-y", "-fflags", "+genpts", *inputs,
                                       "-map", "0:v:0", *audio, "-c", "copy",
                                       "-movflags", "+faststart", str(target)], timeout=3600)
                 if proc.returncode == 0 and target is not None and target.is_file():
                     # Keep the file out of library scans until its recording metadata is saved.
                     metadata = self.lib._probe(target)
-                    if self._interval:
-                        metadata.update(interval_seconds=self._interval, audio=False)
+                    if self._sample:
+                        metadata.update(sampling=self._sample["mode"], audio=False)
+                        if self._sample["mode"] == "interval":
+                            metadata.update(interval_seconds=self._sample["seconds"])
                     result = self.lib._remember(target, origin="recording", enhanced=True if enhanced else None,
                                                 **metadata, probed=True)
                     saved = True
@@ -893,7 +915,7 @@ class Recorder:
                     segments[0].with_suffix(".ffconcat").unlink(missing_ok=True)
                 else:
                     target.unlink(missing_ok=True)
-                    if self._interval:
+                    if self._sample:
                         result = {"parts": [str(part) for part in segments]}
                     elif len(segments) == 1:
                         keep = target.with_suffix(".ts")
