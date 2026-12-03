@@ -29,7 +29,7 @@ import threading
 import time
 import uuid
 from collections import OrderedDict, deque
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -495,6 +495,16 @@ class Copilot:
                 if overlay["available"]:
                     out["overlay"] = overlay
             return out
+
+    @contextmanager
+    def input_session(self):
+        """Hold the active session while a single USB frame is dispatched."""
+        with self._cond:
+            self._require_enabled()
+            sess = self._session
+            if sess is None or sess.status != "active":
+                raise BairdError("conflict", "La escritura necesita una sesión activa del copiloto.")
+            yield sess.id
 
     def status(self) -> dict[str, Any]:
         """The same in the few words an assistant needs."""
@@ -1257,6 +1267,8 @@ Use mouse_move then mouse_click with x,y in 0..1 across the destination desktop,
 pointer in the HDMI image before clicking. HTTP: POST {base}/api/ui/call with name and arguments for the mouse.
 In an active HDMI session, focus the field, call copilot_type_text via MCP with {{"text":"..."}} and check the draft.
 It types one line (240 characters, Spanish layout). The local panel is at {base}/keyboard.html. Step marks only draw.
+Reuse one MCP or HTTP client across actions. After typing, crop the next look to the draft; use a full look again
+when the destination changes. Start with one combined input status check and refresh it if an action fails.
 
 ## The loop: one call per batch
 1. Look    GET  {base}/copilot/look.jpg            the screen as a JPEG (?w=1024 by default, ?region=x,y,w,h zooms)

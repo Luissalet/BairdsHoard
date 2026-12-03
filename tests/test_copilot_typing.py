@@ -6,22 +6,26 @@ from pydantic import ValidationError
 
 from baird_hoard import agent_tools
 from baird_hoard.errors import BairdError
+from baird_hoard.keyboard import PROTOCOL
+from .test_copilot_unit import rig
+from .test_keyboard import connect
 
 
 @pytest.fixture
-def service():
+def service(rig):
+    rig.show({"steps": [{"say": "Prueba", "until": "manual"}]})
     return SimpleNamespace(
-        settings={"copilot": {"enabled": True}},
         sources=SimpleNamespace(lock=RLock(), status=lambda: {"mode": "hdmi"}),
-        copilot=SimpleNamespace(status=lambda: {"session": "active"}),
+        copilot=rig,
     )
 
 
 def test_agent_types_one_line(service, monkeypatch):
     seen = []
 
-    def type_line(text):
-        seen.append(text)
+    def type_line(text, *, dispatch_guard):
+        with dispatch_guard():
+            seen.append(text)
         return {"sent": len(text)}
 
     monkeypatch.setattr(agent_tools, "keyboard_request", type_line)
@@ -41,8 +45,26 @@ def test_agent_types_one_line(service, monkeypatch):
 ])
 def test_rejected_call_never_reaches_board(service, monkeypatch, mode, session, enabled, caller, text):
     service.sources.status = lambda: {"mode": mode}
-    service.copilot.status = lambda: {"session": session}
-    service.settings["copilot"]["enabled"] = enabled
+    if session == "stopped":
+        service.copilot.stop()
+    service.copilot.settings["copilot"]["enabled"] = enabled
     monkeypatch.setattr(agent_tools, "keyboard_request", lambda *args: pytest.fail("unexpected USB access"))
     with pytest.raises((BairdError, ValidationError)):
         agent_tools.call_tool(service, "copilot_type_text", {"text": text}, caller=caller)
+
+
+@pytest.mark.parametrize("restart", [False, True])
+def test_stopping_during_usb_handshake_cancels_pending_line(service, monkeypatch, restart):
+    device = connect(monkeypatch, [{"protocol": PROTOCOL, "paired": True, "enabled": True}])
+    read_reply = device.read_until
+
+    def stop_before_dispatch(*args):
+        service.copilot.stop()
+        if restart:
+            service.copilot.show({"steps": [{"say": "Nueva sesión", "until": "manual"}]})
+        return read_reply(*args)
+
+    monkeypatch.setattr(device, "read_until", stop_before_dispatch)
+    with pytest.raises(BairdError, match="sesión"):
+        agent_tools.call_tool(service, "copilot_type_text", {"text": "Prueba"})
+    assert device.requests == [{"op": "status"}]

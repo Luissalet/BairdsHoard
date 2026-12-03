@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import replace
 from typing import Any, Literal, Optional
 
@@ -54,12 +55,26 @@ class CopilotTypeArgs(BaseModel):
 def _copilot_type_text(svc: Services, args: CopilotTypeArgs):
     if not args.text.isprintable():
         raise BairdError("invalid", "El teclado admite una sola línea de texto imprimible.")
-    with svc.sources.lock:
-        if svc.sources.status()["mode"] != "hdmi":
-            raise BairdError("source_mismatch", "Selecciona la fuente HDMI en Baird.", status=409)
-        if not svc.settings["copilot"]["enabled"] or svc.copilot.status()["session"] != "active":
-            raise BairdError("conflict", "La escritura necesita una sesión activa del copiloto.")
-        return keyboard_request(args.text)
+
+    @contextmanager
+    def input_target():
+        with svc.sources.lock, svc.copilot.input_session() as session:
+            source = svc.sources.status()
+            if source["mode"] != "hdmi":
+                raise BairdError("source_mismatch", "Selecciona la fuente HDMI en Baird.", status=409)
+            yield session, source.get("revision")
+
+    with input_target() as target:
+        original_target = target
+
+    @contextmanager
+    def dispatch_guard():
+        with input_target() as current:
+            if current != original_target:
+                raise BairdError("conflict", "La sesión o la fuente ha cambiado. Comprueba el campo de destino.")
+            yield
+
+    return keyboard_request(args.text, dispatch_guard=dispatch_guard)
 
 
 class RegionArg(BaseModel):

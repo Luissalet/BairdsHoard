@@ -1,6 +1,6 @@
 """Identify the keyboard bridge by its USB profile and firmware handshake."""
 import json
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from threading import Lock
 from time import sleep
 
@@ -12,9 +12,10 @@ BOARD = (0x239A, 0x80B4)
 _lock = Lock()
 
 
-def _exchange(port, packet):
+def _exchange(port, packet, dispatch_guard=nullcontext):
     frame = json.dumps(packet, ensure_ascii=False).encode("utf-8") + b"\n"
-    port.write(frame)
+    with dispatch_guard():
+        port.write(frame)
     reply = port.read_until(b"\n", 1024)
     if not reply.endswith(b"\n"):
         raise ValueError("Incomplete keyboard response")
@@ -24,9 +25,9 @@ def _exchange(port, packet):
     return message
 
 
-def keyboard_request(text=None):
+def keyboard_request(text=None, *, dispatch_guard=nullcontext):
     packet = {"op": "text", "text": text} if text is not None else None
-    return _request(PROTOCOL, packet)
+    return _request(PROTOCOL, packet, dispatch_guard)
 
 
 def input_status():
@@ -46,7 +47,7 @@ def mouse_request(action=None, x=None, y=None):
     return _request(MOUSE_PROTOCOL, {"op": action, "x": round(x * 32767), "y": round(y * 32767)})
 
 
-def _request(protocol, packet):
+def _request(protocol, packet, dispatch_guard=nullcontext):
     try:
         import serial
         from serial.tools import list_ports
@@ -108,7 +109,7 @@ def _request(protocol, packet):
             if not status.get("paired"):
                 raise BairdError("conflict", "Empareja el dispositivo en el equipo de destino.")
             port.timeout = 45
-            reply = _exchange(port, {**packet, "protocol": protocol})
+            reply = _exchange(port, {**packet, "protocol": protocol}, dispatch_guard)
             if protocol == MOUSE_PROTOCOL:
                 if reply == {"action": packet["op"], "x": packet["x"], "y": packet["y"]}:
                     return reply
