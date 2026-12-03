@@ -6,7 +6,7 @@ import serial
 from serial.tools import list_ports
 
 from baird_hoard.errors import BairdError
-from baird_hoard.keyboard import BOARD, MOUSE_PROTOCOL, PROTOCOL, keyboard_request, mouse_request, set_input_enabled
+from baird_hoard.keyboard import BOARD, MOUSE_PROTOCOL, PROTOCOL, input_status, keyboard_request, mouse_request, set_input_enabled
 
 
 class Device:
@@ -94,4 +94,14 @@ def test_legacy_firmware_switch_is_unavailable(monkeypatch):
     device = connect(monkeypatch, [{"protocol": PROTOCOL, "paired": False}])
     with pytest.raises(BairdError):
         set_input_enabled("keyboard", False)
+    assert device.requests == [{"op": "status"}]
+
+
+def test_combined_indicator_read_probes_each_board_once(monkeypatch):
+    status = {"protocol": PROTOCOL, "paired": False, "enabled": False}
+    device = connect(monkeypatch, [status])
+    assert input_status() == {
+        "keyboard": {**status, "usb": True, "port": "COM99"},
+        "mouse": {"usb": False, "paired": False},
+    }
     assert device.requests == [{"op": "status"}]

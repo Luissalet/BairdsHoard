@@ -1246,25 +1246,17 @@ def brief(base: str, copilot: Copilot, capture: dict[str, Any]) -> str:
     off = "" if copilot.settings["copilot"]["enabled"] else "\nCOPILOT MODE IS TURNED OFF: ask the person to turn it on with the Copilot button in Baird's top bar.\n"
     return f"""# Baird copilot: guide the person live on the other computer's screen
 {off}
-Baird shows the screen of the computer the person is working on. You draw on top of that live picture: a red dot
-where to click, boxes, arrows, the text to type, the keys to press, with one short instruction per step. The person
-does the steps shown by the overlay. Baird moves to the next step by itself (it watches the
-screen), so you are only needed when a plan ends or the person gets stuck.
+Baird overlays visual instructions on the live screen. The person follows them. Baird watches the picture to advance.
 
 Now: capture {capture.get('state', 'unknown')} ({picture}), {session}.
 
-## Physical mouse and keyboard on the HDMI computer
-The two Bluetooth switches in Baird show whether each board is enabled and connected. The local input panel is
-{base}/keyboard.html. Read mouse_status or keyboard_status through MCP, or POST {base}/api/ui/call
-with {{"name":"mouse_status"}} or {{"name":"keyboard_status"}}. usb means Baird sees the board; enabled means
-Bluetooth is on; paired means an active paired connection. An older board can omit enabled.
-For a requested pointer action, use the full HDMI picture (screen_look with source.mode="hdmi" and save=false).
-mouse_move and mouse_click take x and y as fractions from 0 to 1 of that full picture. A mouse_click is one left click.
-The same tool names and arguments work via POST {base}/api/ui/call. Inspect the result on screen before repeating a click.
-For a requested line of text, use the local input panel, focus the intended field on the receiving computer and
-use “Enviar texto” in Baird. The keyboard uses Spanish (Spain), supports up to 240 characters and sends no Enter.
-When a switch is off, continue with visual guidance. The person can turn that device on in Baird.
-Marks named click, type and keys in copilot_show remain visual instructions.
+## Physical HDMI input
+Read mouse_status and keyboard_status via MCP or GET {base}/api/input/status (both boards).
+Check usb, enabled and paired. If off, guide visually; the person controls the switches in Baird.
+For a requested pointer action, use mouse_move or mouse_click (one left click) with x,y in 0..1 on the full
+HDMI picture (screen_look, source.mode="hdmi", save=false). HTTP: POST {base}/api/ui/call with name and arguments.
+For text, focus the destination field and use “Enviar texto” at {base}/keyboard.html (one line, 240 characters,
+Spanish layout, no Enter). The click/type/keys marks below only draw instructions.
 
 ## The loop: one call per batch
 1. Look    GET  {base}/copilot/look.jpg            the screen as a JPEG (?w=1024 by default, ?region=x,y,w,h zooms)
@@ -1272,14 +1264,10 @@ Marks named click, type and keys in copilot_show remain visual instructions.
 2. Guide   POST {base}/copilot/show                {{"agent":"<your name>","goal":"...","message":"...","steps":[...],"wait_s":120}}
 3. Wait    POST {base}/copilot/wait                {{"wait_s":120}}   when you have nothing new to show
 4. End     POST {base}/copilot/stop                {{"message":"Listo"}}
-show and wait answer when the plan is finished, the person asks for help or writes to you (events help / say), a
-text you pointed at is not on screen (anchor_missing), a step takes too long (stalled) or the session ended
-(stopped). The answer has "events", where the session is, "next" (what to do) and, when eyes are needed, "look_url":
-a fresh picture to GET. "still_waiting": true means nothing happened yet: call wait again. "unanswered" is what the
-person said or asked that you have not answered yet (answer with a message; it is there until you do).
+show/wait return events (done, help, say, anchor_missing, stalled, stopped), session state, next and optionally a
+fresh look_url. For still_waiting, wait again. Answer unanswered messages from the person.
 
-Only a browser, or POST to this address is blocked where you run? Everything also works by opening addresses (GET);
-the page shows the JSON answer:
+Visual guidance also accepts GET and returns JSON:
   {base}/copilot/show?plan=<the same JSON, URL-encoded>
   {base}/copilot/show?say=Pulsa+Guardar&click=Guardar&wait_s=60      one step, short form (&message=... talks)
   {base}/copilot/wait?wait_s=60        {base}/copilot/stop?message=Listo

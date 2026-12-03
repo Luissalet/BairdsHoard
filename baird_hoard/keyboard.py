@@ -29,6 +29,10 @@ def keyboard_request(text=None):
     return _request(PROTOCOL, packet)
 
 
+def input_status():
+    return _request(None, None)
+
+
 def set_input_enabled(role, enabled):
     protocol = {"keyboard": PROTOCOL, "mouse": MOUSE_PROTOCOL}[role]
     return _request(protocol, {"op": "set_enabled", "enabled": enabled})
@@ -53,7 +57,7 @@ def _request(protocol, packet):
     try:
         ports = [p for p in list_ports.comports() if (p.vid, p.pid) == BOARD]
         with ExitStack() as opened:
-            matches = []
+            by_protocol = {PROTOCOL: [], MOUSE_PROTOCOL: []}
             unreadable = False
             for candidate in ports:
                 try:
@@ -63,8 +67,24 @@ def _request(protocol, packet):
                 except (OSError, ValueError):
                     unreadable = True
                     continue
-                if status.get("protocol") == protocol:
-                    matches.append((port, status, candidate.device))
+                reported = status.get("protocol")
+                if isinstance(reported, str) and reported in by_protocol:
+                    by_protocol[reported].append((port, status, candidate.device))
+            if protocol is None:
+                result = {}
+                for role, expected in (("mouse", MOUSE_PROTOCOL), ("keyboard", PROTOCOL)):
+                    found = by_protocol[expected]
+                    if len(found) == 1:
+                        _, status, device = found[0]
+                        result[role] = {**status, "usb": True, "port": device}
+                    elif found:
+                        result[role] = {"error": "Hay dos placas con la misma función."}
+                    elif unreadable:
+                        result[role] = {"error": "Una placa USB no responde."}
+                    else:
+                        result[role] = {"usb": False, "paired": False}
+                return result
+            matches = by_protocol[protocol]
             if len(matches) > 1:
                 raise BairdError("conflict", "Hay dos placas con la misma función. Selecciona una desconectando la otra.")
             if not matches:

@@ -67,18 +67,22 @@ export function mountInputControls(container, { english = false, onChange = () =
   async function refresh() {
     if (reading || document.hidden) return;
     reading = true;
-    try {
-      for (const role of roles) {
+    const versions = roles.map(role => controls[role].version);
+    const apply = (states, error = "") => {
+      roles.forEach((role, i) => {
         const c = controls[role];
-        if (c.writing) continue;
-        const version = c.version;
-        try {
-          const status = await post("/api/ui/call", { name: role + "_status" });
-          if (c.version === version) render(role, status);
-        } catch (error) {
-          if (c.version === version) render(role, null, error.message);
-        }
-      }
+        if (c.writing || c.version !== versions[i]) return;
+        const status = states?.[role];
+        render(role, status?.error ? null : status, status?.error || error);
+      });
+    };
+    try {
+      const response = await fetch("/api/input/status", { cache: "no-store" });
+      const states = await response.json();
+      if (!response.ok) throw new Error(states.error || language.unknown);
+      apply(states);
+    } catch (error) {
+      apply(null, error.message);
     } finally { reading = false; }
   }
   document.addEventListener("visibilitychange", refresh);

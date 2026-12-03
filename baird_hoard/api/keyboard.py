@@ -1,9 +1,11 @@
-from fastapi import APIRouter, Request
-from pydantic import BaseModel, Field, StrictBool
 from typing import Literal
 
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field, StrictBool
+
 from ..errors import BairdError
-from ..keyboard import keyboard_request, set_input_enabled
+from ..keyboard import input_status, keyboard_request, set_input_enabled
 from .ui import _same_origin_settings_client
 
 router = APIRouter()
@@ -15,6 +17,11 @@ class KeyboardText(BaseModel):
 
 class InputChoice(BaseModel):
     enabled: StrictBool
+
+
+@router.get("/api/input/status")
+def input_states():
+    return JSONResponse(input_status(), headers={"Cache-Control": "no-store"})
 
 
 @router.post("/api/input/{role}/enabled")
