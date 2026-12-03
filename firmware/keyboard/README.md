@@ -1,6 +1,6 @@
 # USB to Bluetooth mouse and keyboard
 
-Each board uses one USB connection to Baird and advertises one Bluetooth LE HID device. **Bluetooth-Mouse B** moves and clicks on the receiving computer's primary screen. **Baird Keyboard** uses the Windows Spanish (Spain) layout. Baird identifies the boards by firmware protocol on each connection.
+Each board uses one USB connection to Baird and advertises one Bluetooth LE HID device. **Bluetooth-Mouse B** moves and clicks on the receiving computer's primary screen. **Bluetooth-Keyboard B** uses the Windows Spanish (Spain) layout. Baird identifies the boards by firmware protocol on each connection.
 
 ## Set up the board
 

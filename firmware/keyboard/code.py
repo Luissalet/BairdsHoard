@@ -8,7 +8,7 @@ from adafruit_ble import BLERadio
 from adafruit_ble.advertising.standard import ProvideServicesAdvertisement
 from adafruit_ble.services.standard.hid import DEFAULT_HID_DESCRIPTOR, HIDService
 MOUSE = os.getenv("BAIRD_HID_ROLE") == "mouse"
-NAME = "Bluetooth-Mouse B" if MOUSE else "Baird Keyboard"
+NAME = "Bluetooth-Mouse B" if MOUSE else "Bluetooth-Keyboard B"
 PROTOCOL = "baird-mouse/1" if MOUSE else "baird-keyboard/1"
 radio = BLERadio()
 radio.name = NAME
@@ -32,7 +32,8 @@ else:
     layout = KeyboardLayout(keyboard)
 advertisement = ProvideServicesAdvertisement(hid)
 advertisement.appearance = 962 if MOUSE else 961
-advertisement.complete_name = NAME
+# The scan response carries radio.name. Keep the HID service and appearance
+# in a legacy advertisement that fits even with the longer keyboard name.
 port = usb_cdc.data
 port.write_timeout = 0.3
 
@@ -101,9 +102,12 @@ def handle(packet):
 
 frame = bytearray()
 overflow = False
+was_connected = True
 while True:
-    if not radio.connected and not radio.advertising:
+    connected = radio.connected
+    if not connected and (was_connected or not radio.advertising):
         radio.start_advertising(advertisement)
+    was_connected = connected
     if not port.connected:
         frame = bytearray()
         overflow = False
