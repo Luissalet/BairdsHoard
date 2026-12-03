@@ -24,6 +24,7 @@ from .hotkeys import HotkeyHelper
 from .live import LiveRemux
 from .media import Library
 from .monitor_privacy import PolicySnapshot, configured_policy
+from .mouse_routines import MouseRoutines
 from .monitor_source import BoundMonitorSource, MonitorSource, normalize_selection, selected_monitor
 from .native import NATIVE_DIR
 from .ocr import OcrIndex, fold
@@ -114,6 +115,7 @@ class Services:
                                  ocr_fn=lambda path: self.ocr.ocr_fn(path), notify_fn=self._notify, emit_fn=family.emit,
                                  on_demand=lambda active: self.engine.set_demand("watch", active))
         self.hotkeys = HotkeyHelper(config.data_dir / "hotkeys-status.json", config.port)
+        self.mouse_routines = MouseRoutines(config.data_dir / "mouse-routines.json")
         self.copilot = Copilot(engine=self.engine, library=self.library, settings=self.settings, reader=TextReader(),
                                ffmpeg=self.ffmpeg, work_dir=config.work_dir)
         self.copilot.overlay = CopilotOverlay(
@@ -243,6 +245,7 @@ class Services:
             self._start_hotkeys()
 
     def stop(self) -> None:
+        self.mouse_routines.close()
         if isinstance(self.sources, (ProfileSources, SourceControls)):
             self.sources.close()
         self.recordings.stop()

@@ -4,6 +4,8 @@ App id `baird`, service `bairds-hoard`, port 5232, MCP stdio bridge `mcp_server.
 
 ## Can
 
+- Teach Bluetooth mouse routines on the HDMI picture in the mouse and keyboard panel. Use `mouse_routine_save` with a name, an interval in seconds and ordered move/click steps with normalized coordinates and optional delays. `mouse_routine_start` plays once with `repeat=false` or repeats until stopped. `mouse_routine_status` lists saved routines and playback progress. `mouse_routine_stop` cancels playback.
+
 - Show another computer's screen live (HDMI → AVerMedia GL310 / C875) in the Hoard window or a browser tab, with
   sound, < 1 s delay, no re-encoding.
 - With the monitor profile enabled, show an explicitly selected local display with system loopback and optional microphone. `source_list` reports the choice, activation and available identities. `source_select` stages a choice and `source_undo` restores the previous choice with a local display off. The person activates the selected display with the switch in Baird's Settings and the Windows shortcut it shows. Revocation discards pending snapshots, clips and copilot looks. Capture, recording and copilot accept an optional `source` object to check the expected source.

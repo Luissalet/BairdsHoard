@@ -1,4 +1,5 @@
 import { mountInputControls } from "/keyboard-controls.js";
+import { mountMouseRoutines } from "/mouse-routines.js";
 
 const text = document.querySelector("#text");
 const send = document.querySelector("#send");
@@ -19,6 +20,7 @@ function update() {
   send.disabled = !paired || !text.value || refresh.disabled;
   const validPoint = [mouseX, mouseY].every(input => Number.isFinite(input.valueAsNumber) && input.validity.valid);
   move.disabled = click.disabled = !mousePaired || !validPoint || refresh.disabled;
+  document.querySelector("#add-point").disabled = !validPoint;
 }
 
 async function post(path, body) {
@@ -66,22 +68,31 @@ send.onclick = async () => {
 text.addEventListener("input", update);
 refresh.onclick = check;
 for (const input of [mouseX, mouseY]) input.addEventListener("input", update);
-document.querySelector("#snapshot").onclick = async () => {
+async function snapshot() {
   try {
     const shot = await post("/api/ui/call", { name: "screen_look", arguments: { source: { mode: "hdmi" }, save: false, max_side: 1280 } });
-    picture.onload = () => { picture.hidden = false; mouseResult.textContent = "Selecciona un punto en la imagen."; };
-    picture.onerror = () => { picture.hidden = true; mouseResult.textContent = "Imagen HDMI no disponible."; };
     picture.src = "data:" + shot._image.mime + ";base64," + shot._image.data;
+    await picture.decode();
+    picture.hidden = false;
+    mouseResult.textContent = "Selecciona un punto en la imagen.";
+    return true;
   } catch (error) {
     picture.hidden = true;
     mouseResult.textContent = error.message;
+    return false;
   }
-};
+}
+document.querySelector("#snapshot").onclick = snapshot;
+const routines = mountMouseRoutines({
+  call: (name, args) => post("/api/ui/call", { name: "mouse_routine_" + name, arguments: args }),
+  snapshot, point: () => ({ x: mouseX.valueAsNumber / 100, y: mouseY.valueAsNumber / 100 })
+});
 picture.onclick = event => {
   const rect = picture.getBoundingClientRect();
   mouseX.value = (100 * (event.clientX - rect.left) / rect.width).toFixed(3);
   mouseY.value = (100 * (event.clientY - rect.top) / rect.height).toFixed(3);
   mouseResult.textContent = "Punto seleccionado.";
+  routines.pointSelected();
   update();
 };
 async function controlMouse(action) {

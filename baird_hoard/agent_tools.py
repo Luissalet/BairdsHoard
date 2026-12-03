@@ -15,6 +15,7 @@ from .agent_sources import SourceArgs, SourceBoundArgs, SourceUndoArgs, call_on_
 from .enhance import DEFAULT_ENHANCE, EFFECT_KEYS, OFF, demo_sample, effects_on, normalize_enhance
 from .errors import BairdError
 from .keyboard import input_status, keyboard_request, mouse_request
+from .mouse_routines import MousePoint, MouseRoutine, RoutineStart
 from .hoard_link.agentkit import Empty, Tool, ann
 from .hoard_link.agentkit import call_tool as _call_tool
 from .hoard_link.agentkit import tool_catalog as _catalog
@@ -44,11 +45,6 @@ def _d(first: str, detail: str = "", synonyms: str = "") -> str:
     if synonyms:
         parts.append("Sinónimos: " + synonyms)
     return "\n".join(parts)
-
-
-class MousePoint(BaseModel):
-    x: float = Field(ge=0, le=1, allow_inf_nan=False, description="Horizontal fraction of the full destination screen, left to right.")
-    y: float = Field(ge=0, le=1, allow_inf_nan=False, description="Vertical fraction of the full destination screen, top to bottom.")
 
 
 class RegionArg(BaseModel):
@@ -501,6 +497,14 @@ TOOLS: list[Tool] = [
          MousePoint, ann(idempotent=True), lambda s, a: mouse_request("move", a.x, a.y)),
     Tool("mouse_click", _d("Move to the specified screen point, then perform one left click. Check the picture after the click."),
          MousePoint, ann(idempotent=False), lambda s, a: mouse_request("click", a.x, a.y)),
+    Tool("mouse_routine_status", _d("List saved mouse routines and the current run, step, completed cycles and error."),
+         Empty, ann(read_only=True), lambda s, a: s.mouse_routines.status()),
+    Tool("mouse_routine_save", _d("Save or replace a named sequence of Bluetooth mouse moves and left clicks. Saving sends no input."),
+         MouseRoutine, ann(idempotent=True), lambda s, a: s.mouse_routines.save(a)),
+    Tool("mouse_routine_start", _d("Play a saved routine on the paired Bluetooth mouse. Set repeat=false for one cycle."),
+         RoutineStart, ann(idempotent=False), lambda s, a: s.mouse_routines.start(a)),
+    Tool("mouse_routine_stop", _d("Stop playback, including any pending delay."),
+         Empty, ann(idempotent=True), lambda s, a: s.mouse_routines.stop()),
     Tool("hotkeys_status", _d("The global shortcuts for screenshot and clip: which combinations are registered and the last press.",
                               "Change them with settings_set (hotkey_shot, hotkey_clip, hotkeys_enabled)."),
          Empty, ann(read_only=True), lambda s, a: s.hotkeys.status(s.settings["hotkeys_enabled"])),

@@ -39,12 +39,12 @@ def set_input_enabled(role, enabled):
     return _request(protocol, {"op": "set_enabled", "enabled": enabled})
 
 
-def mouse_request(action=None, x=None, y=None):
+def mouse_request(action=None, x=None, y=None, *, dispatch_guard=nullcontext):
     if action is None:
         return _request(MOUSE_PROTOCOL, None)
     if action not in ("move", "click") or not all(isinstance(v, (float, int)) and 0 <= v <= 1 for v in (x, y)):
         raise BairdError("invalid", "Elige un punto de la pantalla entre 0 y 1 en ambos ejes.")
-    return _request(MOUSE_PROTOCOL, {"op": action, "x": round(x * 32767), "y": round(y * 32767)})
+    return _request(MOUSE_PROTOCOL, {"op": action, "x": round(x * 32767), "y": round(y * 32767)}, dispatch_guard)
 
 
 def _request(protocol, packet, dispatch_guard=nullcontext):

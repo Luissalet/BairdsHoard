@@ -20,6 +20,14 @@
     #picture[hidden] { display:none; }
     .coordinates { display:flex; gap:1rem; }
     .coordinates label { margin:.5rem 0; }
+    .picture-wrap { position:relative; width:fit-content; max-width:100%; overflow:hidden; }
+    #points span { position:absolute; transform:translate(-50%,-50%); pointer-events:none; background:#fff; color:#111; border:2px solid #222; border-radius:50%; min-width:1.55em; text-align:center; font:bold 13px/1.3 sans-serif; }
+    #routine-steps { padding-left:1.7rem; }
+    #routine-steps li { margin:.5rem 0; }
+    #routine-steps input { width:5em; padding:.25em; }
+    #routine-steps label { display:inline; margin:0; }
+    #routine-steps li > * { margin:.2rem .4rem .2rem 0; }
+    #routine-editor select, #routine-editor input { background:var(--hoard-surface); color:var(--hoard-text); border:1px solid var(--hoard-border); border-radius:var(--hoard-radius); }
   </style>
 </head>
 <body>
@@ -30,7 +38,12 @@
     <h2>Ratón</h2>
     <p id="mouse-state" role="status">Comprobando el ratón…</p>
     <button id="snapshot" class="btn ghost" type="button">Ver pantalla HDMI</button>
-    <img id="picture" alt="Selecciona un punto de la pantalla de destino" hidden>
+    <button id="teach" class="btn ghost" type="button" aria-pressed="false">Enseñar puntos</button>
+    <p id="teach-hint" hidden>Marca los puntos en orden. Después puedes cambiar la acción y la espera de cada paso.</p>
+    <div class="picture-wrap">
+      <img id="picture" alt="Selecciona un punto de la pantalla de destino" hidden>
+      <div id="points" aria-hidden="true"></div>
+    </div>
     <div class="coordinates">
       <label>Horizontal (%) <input id="mouse-x" type="number" min="0" max="100" step="any"></label>
       <label>Vertical (%) <input id="mouse-y" type="number" min="0" max="100" step="any"></label>
@@ -40,6 +53,25 @@
       <button id="click" class="btn" type="button" disabled>Hacer clic</button>
     </div>
     <p id="mouse-result" role="status"></p>
+    <section id="routine-editor" aria-labelledby="routine-title">
+      <h2 id="routine-title">Secuencias de ratón</h2>
+      <label for="routine-saved">Secuencia guardada</label>
+      <select id="routine-saved" class="btn"><option value="">Nueva secuencia</option></select>
+      <label for="routine-name">Nombre</label>
+      <input id="routine-name" maxlength="100" autocomplete="off">
+      <ol id="routine-steps" aria-label="Pasos de la secuencia"></ol>
+      <button id="add-point" class="btn ghost" type="button" disabled>Añadir el punto seleccionado</button>
+      <label for="routine-interval">Segundos entre el inicio de cada vuelta</label>
+      <input id="routine-interval" type="number" step="any" value="10" required>
+      <div class="controls">
+        <button id="routine-save" class="btn" type="button" disabled>Guardar secuencia</button>
+        <button id="routine-once" class="btn" type="button" disabled>Probar una vuelta</button>
+        <button id="routine-start" class="btn primary" type="button" disabled>Repetir</button>
+        <button id="routine-stop" class="btn danger" type="button" disabled>Detener</button>
+      </div>
+      <p id="routine-message" role="status"></p>
+      <p id="routine-state" role="status"></p>
+    </section>
     <h2>Teclado</h2>
     <p id="state" role="status">Comprobando la placa…</p>
     <p>Empareja <strong>Bluetooth-Keyboard B</strong> en el equipo de destino y selecciona la distribución española de España.</p>
