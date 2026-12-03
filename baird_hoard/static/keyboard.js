@@ -1,3 +1,5 @@
+import { mountInputControls } from "/keyboard-controls.js";
+
 const text = document.querySelector("#text");
 const send = document.querySelector("#send");
 const refresh = document.querySelector("#refresh");
@@ -26,31 +28,22 @@ async function post(path, body) {
   return reply;
 }
 
-async function check() {
-  refresh.disabled = true;
-  update();
-  try {
-    const status = await post("/api/ui/call", { name: "keyboard_status" });
-    paired = status.paired;
-    state.textContent = !status.usb ? "Conecta la placa por USB al PC de Baird." :
-      paired ? "Teclado conectado al equipo de destino." : "Placa USB lista. Esperando conexión Bluetooth.";
-  } catch (error) {
-    paired = false;
-    state.textContent = error.message;
-  }
-  try {
-    const status = await post("/api/ui/call", { name: "mouse_status" });
-    mousePaired = status.paired;
-    mouseState.textContent = !status.usb ? "Conecta la placa del ratón por USB." :
-      mousePaired ? "Ratón conectado al equipo de destino." : "Placa USB lista. Empareja Bluetooth-Mouse B en el equipo de destino.";
-  } catch (error) {
-    mousePaired = false;
-    mouseState.textContent = error.message;
-  } finally {
-    refresh.disabled = false;
+const check = mountInputControls(document.querySelector("#input-switches"), {
+  onChange(role, status, error) {
+    const ready = Boolean(status?.usb && status.enabled !== false && status.paired);
+    const message = error || (!status?.usb ? "Conecta la placa por USB al PC de Baird." :
+      status.enabled === false ? "Bluetooth desactivado." :
+      ready ? "Conectado al equipo de destino." : "Placa USB lista. Esperando conexión Bluetooth.");
+    if (role === "mouse") {
+      mousePaired = ready;
+      mouseState.textContent = message;
+    } else {
+      paired = ready;
+      state.textContent = message;
+    }
     update();
   }
-}
+});
 
 send.onclick = async () => {
   refresh.disabled = true;
@@ -65,6 +58,8 @@ send.onclick = async () => {
     result.textContent = error.message;
   } finally {
     text.readOnly = false;
+    refresh.disabled = false;
+    update();
     await check();
   }
 };
@@ -98,9 +93,10 @@ async function controlMouse(action) {
   } catch (error) {
     mouseResult.textContent = error.message;
   } finally {
+    refresh.disabled = false;
+    update();
     await check();
   }
 }
 move.onclick = () => controlMouse("move");
 click.onclick = () => controlMouse("click");
-check();

@@ -6,6 +6,8 @@ Each board uses one USB connection to Baird and advertises one Bluetooth LE HID 
 
 The Bluetooth link carries standard HID input. Firmware maintenance uses the USB connection. The USB host can identify the bridge and read its firmware volume.
 
+Baird shows a separate Bluetooth switch for each device. Turning one off disconnects its Bluetooth peer and stops advertising. The board keeps its USB control channel, pairing information and switch setting across restarts. Turn the switch on to reconnect. The USB status response includes `enabled`, `connected`, `paired` and `advertising`.
+
 1. On a nice!nano board in UF2 mode, read `INFO_UF2.TXT`. This configuration uses Board-ID `nRF52840-nicenano`, S140 6.1.1 and bootloader 0.6.0. Save `CURRENT.UF2` locally before changing the board.
 2. Copy the [nice!nano CircuitPython 8.1.0 image](https://downloads.circuitpython.org/bin/nice_nano/en_US/adafruit-circuitpython-nice_nano-en_US-8.1.0.uf2) to the bootloader drive. It remounts as `CIRCUITPY`.
 3. Install the Python sources in `CIRCUITPY/lib`. Use the `adafruit_ble` directory from [Adafruit BLE 10.0.9](https://pypi.org/project/adafruit-circuitpython-ble/10.0.9/), the `adafruit_hid` directory from [Adafruit HID 6.0.1](https://pypi.org/project/adafruit-circuitpython-hid/6.0.1/), and [keyboard_layout_win_es.py](https://raw.githubusercontent.com/Neradoc/Circuitpython_Keyboard_Layouts/6b4cf4fd8ce761dc71b8a8ae219976a9a3510600/libraries/layouts/keyboard_layout_win_es.py). Copy the .py files and their directories. Host bytecode caches are unnecessary.

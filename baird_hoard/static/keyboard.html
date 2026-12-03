@@ -7,8 +7,10 @@
   <link rel="icon" href="/icon-192.png">
   <link rel="stylesheet" href="/hoard-theme.css">
   <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/keyboard-controls.css">
   <style>
-    main { max-width: 39rem; margin: 4vh auto; padding: 1.5rem; }
+    body { overflow: auto; }
+    main { width: min(100%, 42rem); margin: 4vh auto; padding: 1.5rem; }
     h1 { margin: 1.5rem 0 .4rem; }
     label { display: block; margin: 1.8rem 0 .4rem; }
     input { width: 100%; padding: .8rem; font: inherit; }
@@ -24,6 +26,7 @@
   <main>
     <a href="/">← Baird</a>
     <h1>Ratón y teclado Bluetooth</h1>
+    <div id="input-switches" class="controls"></div>
     <h2>Ratón</h2>
     <p id="mouse-state" role="status">Comprobando el ratón…</p>
     <button id="snapshot" class="btn ghost" type="button">Ver pantalla HDMI</button>
@@ -48,6 +51,6 @@
     </div>
     <p id="result" role="status"></p>
   </main>
-  <script src="/keyboard.js"></script>
+  <script type="module" src="/keyboard.js"></script>
 </body>
 </html>

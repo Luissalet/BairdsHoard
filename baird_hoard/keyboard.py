@@ -29,6 +29,11 @@ def keyboard_request(text=None):
     return _request(PROTOCOL, packet)
 
 
+def set_input_enabled(role, enabled):
+    protocol = {"keyboard": PROTOCOL, "mouse": MOUSE_PROTOCOL}[role]
+    return _request(protocol, {"op": "set_enabled", "enabled": enabled})
+
+
 def mouse_request(action=None, x=None, y=None):
     if action is None:
         return _request(MOUSE_PROTOCOL, None)
@@ -43,7 +48,7 @@ def _request(protocol, packet):
         from serial.tools import list_ports
     except ImportError as exc:
         raise BairdError("unavailable", "Instala pyserial en el entorno de Baird para conectar la placa.") from exc
-    if not _lock.acquire(blocking=False):
+    if not _lock.acquire(timeout=3.5):
         raise BairdError("busy", "Baird está usando las placas USB.")
     try:
         ports = [p for p in list_ports.comports() if (p.vid, p.pid) == BOARD]
@@ -71,6 +76,15 @@ def _request(protocol, packet):
             port, status, device = matches[0]
             if packet is None:
                 return {**status, "usb": True, "port": device}
+            if packet["op"] == "set_enabled":
+                if "enabled" not in status:
+                    raise BairdError("unavailable", "Actualiza el firmware de esta placa para usar el interruptor.")
+                reply = _exchange(port, {**packet, "protocol": protocol})
+                if reply.get("protocol") != protocol or reply.get("enabled") is not packet["enabled"]:
+                    raise BairdError("failed", "La placa no ha confirmado el cambio.")
+                return {**reply, "usb": True, "port": device}
+            if status.get("enabled") is False:
+                raise BairdError("conflict", "El dispositivo está desactivado en Baird.")
             if not status.get("paired"):
                 raise BairdError("conflict", "Empareja el dispositivo en el equipo de destino.")
             port.timeout = 45

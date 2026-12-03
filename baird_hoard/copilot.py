@@ -1248,10 +1248,23 @@ def brief(base: str, copilot: Copilot, capture: dict[str, Any]) -> str:
 {off}
 Baird shows the screen of the computer the person is working on. You draw on top of that live picture: a red dot
 where to click, boxes, arrows, the text to type, the keys to press, with one short instruction per step. The person
-does the steps there; you cannot click or type for them. Baird moves to the next step by itself (it watches the
+does the steps shown by the overlay. Baird moves to the next step by itself (it watches the
 screen), so you are only needed when a plan ends or the person gets stuck.
 
 Now: capture {capture.get('state', 'unknown')} ({picture}), {session}.
+
+## Physical mouse and keyboard on the HDMI computer
+The two Bluetooth switches in Baird show whether each board is enabled and connected. The local input panel is
+{base}/keyboard.html. Read mouse_status or keyboard_status through MCP, or POST {base}/api/ui/call
+with {{"name":"mouse_status"}} or {{"name":"keyboard_status"}}. usb means Baird sees the board; enabled means
+Bluetooth is on; paired means an active paired connection. An older board can omit enabled.
+For a requested pointer action, use the full HDMI picture (screen_look with source.mode="hdmi" and save=false).
+mouse_move and mouse_click take x and y as fractions from 0 to 1 of that full picture. A mouse_click is one left click.
+The same tool names and arguments work via POST {base}/api/ui/call. Inspect the result on screen before repeating a click.
+For a requested line of text, use the local input panel, focus the intended field on the receiving computer and
+use “Enviar texto” in Baird. The keyboard uses Spanish (Spain), supports up to 240 characters and sends no Enter.
+When a switch is off, continue with visual guidance. The person can turn that device on in Baird.
+Marks named click, type and keys in copilot_show remain visual instructions.
 
 ## The loop: one call per batch
 1. Look    GET  {base}/copilot/look.jpg            the screen as a JPEG (?w=1024 by default, ?region=x,y,w,h zooms)

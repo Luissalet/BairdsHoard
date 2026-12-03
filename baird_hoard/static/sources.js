@@ -9,7 +9,18 @@ const sourceControls = (() => {
   keyboardLink.href = '/keyboard.html';
   keyboardLink.className = 'btn ghost';
   keyboardLink.textContent = english ? 'Bluetooth mouse and keyboard' : 'Ratón y teclado Bluetooth';
-  document.querySelector('.top-actions').append(keyboardLink);
+  const inputBar = document.createElement('div');
+  inputBar.className = 'hid-bar';
+  document.querySelector('header.top').after(inputBar);
+  inputBar.append(keyboardLink);
+  const inputStyle = document.createElement('link');
+  inputStyle.rel = 'stylesheet';
+  inputStyle.href = '/keyboard-controls.css';
+  document.head.append(inputStyle);
+  import('/keyboard-controls.js').then(({ mountInputControls }) => {
+    mountInputControls(inputBar, { english });
+    inputBar.append(keyboardLink);
+  });
   const text = english ? {
     source: 'Source', hdmi: 'Capture card', monitor: 'Other display', overlay: 'Overlay',
     display: 'Display', choose: 'Choose a display', noDisplays: 'No displays available',

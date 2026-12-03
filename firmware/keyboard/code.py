@@ -1,5 +1,6 @@
 """One USB data channel per Bluetooth input device."""
 import json
+import microcontroller
 import os
 import struct
 import time
@@ -36,6 +37,10 @@ advertisement.appearance = 962 if MOUSE else 961
 # in a legacy advertisement that fits even with the longer keyboard name.
 port = usb_cdc.data
 port.write_timeout = 0.3
+# This firmware owns the first four NVM bytes; erased boards start enabled.
+OFF = b"HID0"
+ON = b"HID1"
+enabled = microcontroller.nvm[:4] != OFF
 
 
 def paired_peer():
@@ -45,13 +50,36 @@ def paired_peer():
     return None
 
 
+def status():
+    return {"protocol": PROTOCOL, "name": NAME, "enabled": enabled, "paired": paired_peer() is not None,
+            "connected": radio.connected, "advertising": radio.advertising}
+
+
 def handle(packet):
-    peer = paired_peer()
+    global enabled
     if packet.get("op") == "status":
-        return {"protocol": PROTOCOL, "name": NAME, "paired": peer is not None,
-                "connected": radio.connected, "advertising": radio.advertising}
+        return status()
     if packet.get("protocol") != PROTOCOL:
         return {"error": "protocol"}
+    if packet.get("op") == "set_enabled":
+        choice = packet.get("enabled")
+        if type(choice) is not bool:
+            return {"error": "invalid"}
+        if enabled != choice:
+            microcontroller.nvm[:4] = ON if choice else OFF
+            enabled = choice
+        if not enabled:
+            if radio.advertising:
+                radio.stop_advertising()
+            for connection in radio.connections:
+                if connection.connected:
+                    connection.disconnect()
+        elif not radio.connected and not radio.advertising:
+            radio.start_advertising(advertisement)
+        return status()
+    if not enabled:
+        return {"error": "disabled"}
+    peer = paired_peer()
     if peer is None:
         return {"error": "offline", "sent": 0}
     if MOUSE:
@@ -105,7 +133,7 @@ overflow = False
 was_connected = True
 while True:
     connected = radio.connected
-    if not connected and (was_connected or not radio.advertising):
+    if enabled and not connected and (was_connected or not radio.advertising):
         radio.start_advertising(advertisement)
     was_connected = connected
     if not port.connected:

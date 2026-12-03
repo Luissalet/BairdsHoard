@@ -6,7 +6,7 @@ import serial
 from serial.tools import list_ports
 
 from baird_hoard.errors import BairdError
-from baird_hoard.keyboard import BOARD, MOUSE_PROTOCOL, PROTOCOL, keyboard_request, mouse_request
+from baird_hoard.keyboard import BOARD, MOUSE_PROTOCOL, PROTOCOL, keyboard_request, mouse_request, set_input_enabled
 
 
 class Device:
@@ -71,3 +71,27 @@ def test_two_roles_share_usb_profile(monkeypatch):
     assert mouse_request("click", 1, 0)["action"] == "click"
     assert keyboard.requests == [{"op": "status"}]
     assert mouse.requests[-1] == {"op": "click", "protocol": MOUSE_PROTOCOL, "x": 32767, "y": 0}
+
+
+def test_switch_works_without_bluetooth_and_requires_ack(monkeypatch):
+    status = {"protocol": PROTOCOL, "paired": False, "enabled": True}
+    device = connect(monkeypatch, [status, {**status, "enabled": False}])
+    assert set_input_enabled("keyboard", False)["enabled"] is False
+    assert device.requests[-1] == {"op": "set_enabled", "enabled": False, "protocol": PROTOCOL}
+    connect(monkeypatch, [status, status])
+    with pytest.raises(BairdError):
+        set_input_enabled("keyboard", False)
+
+
+def test_disabled_bridge_refuses_input_even_if_disconnect_is_pending(monkeypatch):
+    device = connect(monkeypatch, [{"protocol": MOUSE_PROTOCOL, "paired": True, "enabled": False}])
+    with pytest.raises(BairdError):
+        mouse_request("click", .5, .5)
+    assert device.requests == [{"op": "status"}]
+
+
+def test_legacy_firmware_switch_is_unavailable(monkeypatch):
+    device = connect(monkeypatch, [{"protocol": PROTOCOL, "paired": False}])
+    with pytest.raises(BairdError):
+        set_input_enabled("keyboard", False)
+    assert device.requests == [{"op": "status"}]

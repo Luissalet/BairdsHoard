@@ -1,0 +1,88 @@
+// The toolbar and the input panel use the same switches and the same board-reported state.
+export function mountInputControls(container, { english = false, onChange = () => {} } = {}) {
+  const language = english ? {
+    mouse: "Mouse", keyboard: "Keyboard", off: "Off", waiting: "Waiting for Bluetooth",
+    ready: "Connected", pairing: "Pairing", missing: "USB disconnected", old: "Update firmware",
+    unknown: "Unavailable", loading: "Checking…", toggle: "Bluetooth"
+  } : {
+    mouse: "Ratón", keyboard: "Teclado", off: "Desactivado", waiting: "Esperando Bluetooth",
+    ready: "Conectado", pairing: "Emparejando", missing: "Sin USB", old: "Actualizar firmware",
+    unknown: "Sin respuesta", loading: "Comprobando…", toggle: "Bluetooth"
+  };
+  const roles = ["mouse", "keyboard"];
+  const controls = {};
+  async function post(url, body) {
+    const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || language.unknown);
+    return data;
+  }
+
+  function render(role, status, error = "") {
+    const c = controls[role];
+    c.status = status;
+    const state = !status ? "unknown" : !status.usb ? "missing" : status.enabled === false ? "off" :
+      status.paired ? "ready" : status.connected ? "pairing" : "waiting";
+    c.button.dataset.state = state;
+    c.label.textContent = language[state];
+    c.button.title = error || (status?.usb && typeof status.enabled !== "boolean" ? language.old : language[role] + " Bluetooth");
+    c.button.setAttribute("aria-checked", String(status?.enabled === true));
+    c.button.disabled = c.writing || typeof status?.enabled !== "boolean";
+    onChange(role, status, error);
+  }
+  for (const role of roles) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn ghost hid-switch";
+    button.setAttribute("role", "switch");
+    button.setAttribute("aria-label", language[role] + " " + language.toggle);
+    button.setAttribute("aria-checked", "false");
+    button.disabled = true;
+    const track = document.createElement("span");
+    track.className = "hid-track";
+    track.setAttribute("aria-hidden", "true");
+    const label = document.createElement("small");
+    label.id = "hid-" + role + "-state";
+    label.textContent = language.loading;
+    button.setAttribute("aria-describedby", label.id);
+    button.append(track, language[role], label);
+    container.append(button);
+    const c = controls[role] = { button, label, status: null, version: 0, writing: false };
+    button.onclick = async () => {
+      if (c.writing || typeof c.status?.enabled !== "boolean") return;
+      c.writing = true;
+      c.version++;
+      button.disabled = true;
+      try {
+        const updated = await post("/api/input/" + role + "/enabled", { enabled: !c.status.enabled });
+        c.writing = false;
+        render(role, updated);
+      } catch (error) {
+        c.writing = false;
+        render(role, null, error.message);
+      }
+    };
+  }
+  let reading = false;
+  async function refresh() {
+    if (reading || document.hidden) return;
+    reading = true;
+    try {
+      for (const role of roles) {
+        const c = controls[role];
+        if (c.writing) continue;
+        const version = c.version;
+        try {
+          const status = await post("/api/ui/call", { name: role + "_status" });
+          if (c.version === version) render(role, status);
+        } catch (error) {
+          if (c.version === version) render(role, null, error.message);
+        }
+      }
+    } finally { reading = false; }
+  }
+  document.addEventListener("visibilitychange", refresh);
+  window.setInterval(refresh, 5000);
+  refresh();
+  return refresh;
+}
