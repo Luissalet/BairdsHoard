@@ -73,12 +73,10 @@ refresh.onclick = check;
 for (const input of [mouseX, mouseY]) input.addEventListener("input", update);
 document.querySelector("#snapshot").onclick = async () => {
   try {
-    const response = await fetch("/api/status");
-    const status = await response.json();
-    if (status.source?.mode !== "hdmi") throw new Error("Selecciona la capturadora HDMI en Baird.");
+    const shot = await post("/api/ui/call", { name: "screen_look", arguments: { source: { mode: "hdmi" }, save: false, max_side: 1280 } });
     picture.onload = () => { picture.hidden = false; mouseResult.textContent = "Selecciona un punto en la imagen."; };
     picture.onerror = () => { picture.hidden = true; mouseResult.textContent = "Imagen HDMI no disponible."; };
-    picture.src = "/copilot/look.jpg?w=1280&t=" + Date.now();
+    picture.src = "data:" + shot._image.mime + ";base64," + shot._image.data;
   } catch (error) {
     picture.hidden = true;
     mouseResult.textContent = error.message;

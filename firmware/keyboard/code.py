@@ -47,7 +47,8 @@ def paired_peer():
 def handle(packet):
     peer = paired_peer()
     if packet.get("op") == "status":
-        return {"protocol": PROTOCOL, "name": NAME, "paired": peer is not None}
+        return {"protocol": PROTOCOL, "name": NAME, "paired": peer is not None,
+                "connected": radio.connected, "advertising": radio.advertising}
     if packet.get("protocol") != PROTOCOL:
         return {"error": "protocol"}
     if peer is None:
@@ -61,12 +62,16 @@ def handle(packet):
         pointer.send_report(released)
         if action == "click":
             time.sleep(0.04)
+            if not peer.connected:
+                return {"error": "interrupted"}
             try:
                 pointer.send_report(struct.pack("<BHH", 1, x, y))
                 time.sleep(0.05)
             finally:
                 if peer.connected:
                     pointer.send_report(released)
+        if not peer.connected:
+            return {"error": "interrupted"}
         return {"action": action, "x": x, "y": y}
     if packet.get("op") != "text":
         return {"error": "protocol"}
