@@ -65,11 +65,14 @@ def test_two_roles_share_usb_profile(monkeypatch):
     keyboard = Device([{"protocol": PROTOCOL, "paired": True}])
     mouse = Device([{"protocol": MOUSE_PROTOCOL, "paired": True}, {"action": "click", "x": 32767, "y": 0}])
     devices = {"COM9": keyboard, "COM6": mouse}
+    settling = []
+    monkeypatch.setattr("baird_hoard.keyboard.sleep", settling.append)
     ports = [SimpleNamespace(vid=BOARD[0], pid=BOARD[1], device=name) for name in devices]
     monkeypatch.setattr(list_ports, "comports", lambda: ports)
     monkeypatch.setattr(serial, "Serial", lambda device, *args, **kwargs: devices[device])
     assert mouse_request("click", 1, 0)["action"] == "click"
     assert keyboard.requests == [{"op": "status"}]
+    assert settling == [0.06]
     assert mouse.requests[-1] == {"op": "click", "protocol": MOUSE_PROTOCOL, "x": 32767, "y": 0}
 
 

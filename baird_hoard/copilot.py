@@ -1261,7 +1261,7 @@ Baird overlays visual instructions on the live screen. The person follows them. 
 Now: capture {capture.get('state', 'unknown')} ({picture}), {session}.
 
 ## Physical HDMI input
-Read mouse_status and keyboard_status via MCP or GET {base}/api/input/status (both boards).
+Read input_status via MCP or GET {base}/api/input/status for both boards in one scan.
 Check usb, enabled and paired. If off, guide visually; the person controls the switches in Baird.
 Use mouse_move then mouse_click with x,y in 0..1 across the destination desktop, excluding black borders. Check the
 pointer in the HDMI image before clicking. HTTP: POST {base}/api/ui/call with name and arguments for the mouse.

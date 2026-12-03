@@ -60,17 +60,24 @@ def _request(protocol, packet, dispatch_guard=nullcontext):
         with ExitStack() as opened:
             by_protocol = {PROTOCOL: [], MOUSE_PROTOCOL: []}
             unreadable = False
+            connected = []
             for candidate in ports:
                 try:
                     port = opened.enter_context(serial.Serial(candidate.device, 115200, timeout=1.5, write_timeout=2))
-                    sleep(0.06)  # Let the device observe DTR before sending the first frame.
+                    connected.append((candidate.device, port))
+                except (OSError, ValueError):
+                    unreadable = True
+            if connected:
+                sleep(0.06)  # All open devices observe DTR during the same settling interval.
+            for device, port in connected:
+                try:
                     status = _exchange(port, {"op": "status"})
                 except (OSError, ValueError):
                     unreadable = True
                     continue
                 reported = status.get("protocol")
                 if isinstance(reported, str) and reported in by_protocol:
-                    by_protocol[reported].append((port, status, candidate.device))
+                    by_protocol[reported].append((port, status, device))
             if protocol is None:
                 result = {}
                 for role, expected in (("mouse", MOUSE_PROTOCOL), ("keyboard", PROTOCOL)):
