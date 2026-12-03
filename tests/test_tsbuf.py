@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import subprocess
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 from baird_hoard.tsbuf import TS, TsBuffer
 
@@ -84,3 +86,26 @@ def test_resyncs_after_garbage(ts_bytes):
 
 def test_skips_without_ffmpeg_marker():
     assert FFMPEG is None or FFMPEG
+
+
+def test_next_still_waits_for_new_video(ts_bytes, monkeypatch):
+    buf = TsBuffer()
+    split = len(ts_bytes) // 2
+    buf.feed(ts_bytes[:split])
+    assert buf.latest()[1] >= 2
+    assert buf.next_still(timeout=0) == (b"", 0)
+    waiting = threading.Event()
+    original_wait = buf._frame_arrived.wait
+
+    def signal_wait(timeout):
+        waiting.set()
+        return original_wait(timeout)
+
+    monkeypatch.setattr(buf._frame_arrived, "wait", signal_wait)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        next_frame = pool.submit(buf.next_still, 2)
+        assert waiting.wait(timeout=1)
+        buf.feed(ts_bytes[split:])
+        data, frames = next_frame.result(timeout=3)
+    assert data and frames >= 2
+    assert (data, frames) == buf.latest()

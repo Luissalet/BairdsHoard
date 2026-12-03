@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import base64
+import logging
 from contextlib import contextmanager
 from dataclasses import replace
 from typing import Any, Literal, Optional
@@ -18,6 +20,7 @@ from .hoard_link.agentkit import call_tool as _call_tool
 from .hoard_link.agentkit import tool_catalog as _catalog
 from .hoard_link.agentkit import uncapped  # noqa: F401 - re-exported for the UI routes
 from .services import Services
+from .region import parse_region
 
 AGENT_INSTRUCTIONS = """Baird's Hoard shows the selected capture source and keeps the last minutes in memory.
 Use source_list to find the current mode, local feature settings, and available display IDs. The person enables local features in Settings. source_select prepares a source and returns an undo_token when the choice changes. The person turns on a local screen in Baird. If a live call returns source_off, ask them to turn it on. The optional source object on capture, recording and copilot tools checks the expected mode and monitor without switching.
@@ -29,7 +32,7 @@ enhance_set turns the GPU enhancement on and chooses the effects (denoise, upsca
 Copilot mode guides the person live on that screen: copilot_show draws steps over the live picture (a red dot where to click, boxes, arrows, the text to type, the keys to press) with one short instruction each as a subtitle under it, and Baird moves from step to step by itself by watching the screen, so send the whole plan in one call and let it wait (wait_s); it answers when the plan is done or the person needs you, with the picture. Its message is you talking to the person in the conversation beside the picture, where they can write back (event say). Point at things by the text they show ("click": "Guardar") whenever they have one: no look needed and it follows scrolling. copilot_look is the cheap way to see the screen while guiding (nothing is saved), copilot_find says where a text is, copilot_wait waits for the person, copilot_stop ends the session. The person clicks and types during guidance.
 For the physical Bluetooth devices, mouse_status and keyboard_status report USB presence, enabled state and paired connection.
 For a requested mouse move or single click, use mouse_move or mouse_click with x and y in 0..1 on the destination desktop, excluding capture borders. Check pointer alignment with mouse_move first.
-During an active HDMI session, focus the intended field, call copilot_type_text with the requested line and inspect the draft. The local /keyboard.html panel also supports typing. Each device has its own switch
+During an active HDMI session, focus the field and call copilot_type_text with text and preview_region around the draft (full HDMI coordinates). Inspect the returned image. If the image is missing or the draft has not appeared yet, look again without retyping. The local /keyboard.html panel also supports typing. Each device has its own switch
 in Baird. An inactive device leaves visual copilot guidance available. GET /copilot describes both modes.
 A captured picture may contain private information. Describe what the task needs."""
 
@@ -48,8 +51,17 @@ class MousePoint(BaseModel):
     y: float = Field(ge=0, le=1, allow_inf_nan=False, description="Vertical fraction of the full destination screen, top to bottom.")
 
 
+class RegionArg(BaseModel):
+    x: float = Field(..., ge=0, description="Left edge.")
+    y: float = Field(..., ge=0, description="Top edge.")
+    w: float = Field(..., gt=0, description="Width.")
+    h: float = Field(..., gt=0, description="Height.")
+    unit: Literal["px", "fraction"] = Field("px", description="px = pixels of the input picture (capture_status gives its size); fraction = 0..1 of the width/height.")
+
+
 class CopilotTypeArgs(BaseModel):
     text: str = Field(min_length=1, max_length=240, description="One printable line in the Spanish keyboard layout.")
+    preview_region: RegionArg | None = Field(None, description="Return a fresh JPEG of this field after typing. Coordinates refer to the full HDMI input, including borders.")
 
 
 def _copilot_type_text(svc: Services, args: CopilotTypeArgs):
@@ -66,6 +78,7 @@ def _copilot_type_text(svc: Services, args: CopilotTypeArgs):
 
     with input_target() as target:
         original_target = target
+        region = parse_region(args.preview_region.model_dump(), svc.library.input_size()) if args.preview_region else None
 
     @contextmanager
     def dispatch_guard():
@@ -74,15 +87,22 @@ def _copilot_type_text(svc: Services, args: CopilotTypeArgs):
                 raise BairdError("conflict", "La sesión o la fuente ha cambiado. Comprueba el campo de destino.")
             yield
 
-    return keyboard_request(args.text, dispatch_guard=dispatch_guard)
-
-
-class RegionArg(BaseModel):
-    x: float = Field(..., ge=0, description="Left edge.")
-    y: float = Field(..., ge=0, description="Top edge.")
-    w: float = Field(..., gt=0, description="Width.")
-    h: float = Field(..., gt=0, description="Height.")
-    unit: Literal["px", "fraction"] = Field("px", description="px = pixels of the input picture (capture_status gives its size); fraction = 0..1 of the width/height.")
+    result = keyboard_request(args.text, dispatch_guard=dispatch_guard)
+    if region is None:
+        return result
+    try:
+        with dispatch_guard():
+            svc.engine.require_picture()
+        jpeg, width, height = svc.library.grab_jpeg(region, max_side=1024, fresh=True)
+        with dispatch_guard():
+            return {**result, "preview_size": [width, height],
+                    "_image": {"data": base64.b64encode(jpeg).decode("ascii"), "mime": "image/jpeg"}}
+    except Exception as exc:
+        # The board has acknowledged the line. A capture failure must never invite another write.
+        if not isinstance(exc, BairdError):
+            logging.getLogger(__name__).exception("Could not capture the keyboard preview")
+        return {**result, "preview_error": getattr(exc, "code", "failed"),
+                "hint": "La placa ya confirmó la escritura. Comprueba el borrador con una nueva mirada antes de continuar."}
 
 
 class LookArgs(SourceBoundArgs):
@@ -469,7 +489,7 @@ TOOLS: list[Tool] = [
     Tool("watch_events", _d("The latest alerts the watch rules fired, newest first."), WatchEventsArgs, ann(read_only=True),
          lambda s, a: {"events": s.watch.events(a.limit)}),
     Tool("copilot_type_text", _d("Type the requested line into the focused field using the paired HDMI computer's Bluetooth keyboard. Inspect the draft before sending or retrying."),
-         CopilotTypeArgs, ann(idempotent=False), _copilot_type_text, timeout_s=65),
+         CopilotTypeArgs, ann(idempotent=False), _copilot_type_text, timeout_s=90, capped=False),
     Tool("keyboard_status", _d("Check the attached USB keyboard bridge and its Bluetooth connection."),
          Empty, ann(read_only=True), lambda s, a: keyboard_request()),
     Tool("mouse_status", _d("Check the USB mouse bridge and its Bluetooth connection."), Empty, ann(read_only=True),

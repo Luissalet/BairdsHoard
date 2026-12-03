@@ -370,18 +370,20 @@ class Library:
                 return dest
         raise BairdError("failed", "Could not decode the picture.")
 
-    def grab_jpeg(self, region: Optional[dict[str, Any]] = None, max_side: int = 1024, quality: int = 4) -> tuple[bytes, int, int]:
+    def grab_jpeg(self, region: Optional[dict[str, Any]] = None, max_side: int = 1024, quality: int = 4,
+                  *, fresh: bool = False) -> tuple[bytes, int, int]:
         """The newest picture (or ``region``) as JPEG bytes no larger than ``max_side``, with its width and height.
         Nothing is written to disk or to the library: this is what a guiding assistant looks at."""
         ff = self._need_ffmpeg()
         local = self.engine.local_source()
         self.engine.require_local_policy(local)
-        data, frames = self.buffer.latest()
+        data, frames = self.buffer.next_still(timeout=2.0) if fresh else self.buffer.latest()
         if not data:
             raise BairdError("no_signal", "No picture has arrived yet.")
         region = parse_region(region, self.input_size())
         fit = f"scale='min({int(max_side)},iw)':'min({int(max_side)},ih)':force_original_aspect_ratio=decrease"
-        for index in (max(0, frames - 2), 0):
+        latest = max(0, frames - 2)
+        for index in ((latest,) if fresh else (latest, 0)):
             vf = f"select=eq(n\\,{index})" + ("," + crop_filter(region) if region else "") + "," + fit
             proc = self._run([ff, "-hide_banner", "-loglevel", "error", "-f", "mpegts", "-i", "pipe:0", "-an", "-vf", vf,
                               "-fps_mode", "passthrough", "-frames:v", "1", "-q:v", str(int(quality)), "-f", "image2", "-c:v", "mjpeg",

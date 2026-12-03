@@ -1,5 +1,6 @@
 from threading import RLock
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from pydantic import ValidationError
@@ -68,3 +69,48 @@ def test_stopping_during_usb_handshake_cancels_pending_line(service, monkeypatch
     with pytest.raises(BairdError, match="sesión"):
         agent_tools.call_tool(service, "copilot_type_text", {"text": "Prueba"})
     assert device.requests == [{"op": "status"}]
+
+
+FIELD = {"x": 40, "y": 50, "w": 160, "h": 30, "unit": "px"}
+
+
+@pytest.mark.parametrize("outcome", ["image", "signal_lost", "session_stopped", "source_changed"])
+def test_preview_preserves_keyboard_ack(service, monkeypatch, outcome):
+    typed = []
+    service.engine = SimpleNamespace(require_picture=lambda: None)
+
+    def type_line(text, *, dispatch_guard):
+        with dispatch_guard():
+            typed.append(text)
+        return {"sent": len(text)}
+
+    def sample(region, max_side, *, fresh):
+        assert typed == ["Hola"]
+        assert region == FIELD and fresh
+        if outcome == "signal_lost":
+            raise BairdError("no_signal", "No frame")
+        if outcome == "session_stopped":
+            service.copilot.stop()
+        if outcome == "source_changed":
+            service.sources.status = lambda: {"mode": "hdmi", "revision": 2}
+        return b"jpeg", 160, 30
+
+    monkeypatch.setattr(agent_tools, "keyboard_request", type_line)
+    service.library = SimpleNamespace(input_size=lambda: (640, 480), grab_jpeg=sample)
+    result = agent_tools.call_tool(service, "copilot_type_text", {"text": "Hola", "preview_region": FIELD})
+    assert result["sent"] == 4 and typed == ["Hola"]
+    if outcome == "image":
+        assert result["preview_size"] == [160, 30]
+        assert result["_image"] == {"data": "anBlZw==", "mime": "image/jpeg"}
+    else:
+        assert result["preview_error"] in {"no_signal", "conflict"}
+        assert "_image" not in result
+
+
+def test_invalid_preview_rejected_before_typing(service, monkeypatch):
+    service.library = SimpleNamespace(input_size=lambda: (640, 480))
+    keyboard = Mock()
+    monkeypatch.setattr(agent_tools, "keyboard_request", keyboard)
+    with pytest.raises(BairdError, match="outside"):
+        agent_tools.call_tool(service, "copilot_type_text", {"text": "Hola", "preview_region": {**FIELD, "x": 900}})
+    keyboard.assert_not_called()

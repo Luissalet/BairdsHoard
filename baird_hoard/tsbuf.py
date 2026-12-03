@@ -78,6 +78,7 @@ class TsBuffer:
         self.keep_seconds = float(keep_seconds)
         self.clock = clock
         self._lock = threading.RLock()
+        self._frame_arrived = threading.Condition(self._lock)
         self._rest = b""
         self._segments: deque[Segment] = deque()
         self._current: Optional[Segment] = None
@@ -119,6 +120,7 @@ class TsBuffer:
             aligned = bytes(buf[pos:end])
             self._rest = bytes(buf[end:])
             starts: list[int] = []
+            new_frame = False
             for off in range(0, len(aligned), TS):
                 pkt = aligned[off:off + TS]
                 if pkt[0] != SYNC:
@@ -141,6 +143,7 @@ class TsBuffer:
                         starts.append(off)
                     if self._current is not None:
                         self._current.frames += 1
+                        new_frame = True
                 elif pid == self.audio_pid and pusi and not self.has_audio:
                     self.has_audio = _payload(pkt).startswith(b"\x00\x00\x01")
                 if self._current is not None:
@@ -150,6 +153,8 @@ class TsBuffer:
             if aligned:
                 self.last_data = now
             self._trim(now)
+            if new_frame:
+                self._frame_arrived.notify_all()
             return aligned, starts
 
     def _parse_pat(self, pkt: bytes) -> None:
@@ -247,6 +252,20 @@ class TsBuffer:
                 if s.frames >= 2:
                     return bytes(s.data), s.frames
             return b"", 0
+
+    def next_still(self, timeout: float) -> tuple[bytes, int]:
+        """Wait for a complete new video frame. The decoder uses the penultimate frame in the segment."""
+        with self._frame_arrived:
+            previous = self._current
+            frames = previous.frames if previous else 0
+
+            def ready():
+                segment = self._current
+                return segment is not None and segment.frames >= (frames + 2 if segment is previous else 2)
+
+            if not self._frame_arrived.wait_for(ready, timeout):
+                return b"", 0
+            return bytes(self._current.data), self._current.frames
 
     def seconds_kept(self) -> float:
         with self._lock:
