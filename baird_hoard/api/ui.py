@@ -470,7 +470,18 @@ def ui_call(request: Request, body: CallBody):
     t0 = time.monotonic()
     ok, error = False, ""
     try:
-        result = tool(request, body.name, body.arguments)
+        if body.name in {"input_macro_start", "mouse_routine_start"} and not _same_origin_settings_client(request):
+            # The generic UI route also serves older mouse-only clients. Apply the keyboard
+            # panel's local-origin check to the exact saved version being started.
+            routines = services(request).mouse_routines
+            with routines.lock:
+                name = (body.arguments or {}).get("name")
+                saved = routines.saved.get(name.strip()) if isinstance(name, str) else None
+                if saved and any(step["action"] == "text" for step in saved["steps"]):
+                    raise BairdError("invalid", "Abre el panel de teclado en el PC de Baird.", status=403)
+                result = tool(request, body.name, body.arguments)
+        else:
+            result = tool(request, body.name, body.arguments)
         ok = True
         return result
     except Exception as exc:  # noqa: BLE001 - re-raised: the app's handlers shape the response

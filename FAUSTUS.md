@@ -4,7 +4,7 @@ App id `baird`, service `bairds-hoard`, port 5232, MCP stdio bridge `mcp_server.
 
 ## Can
 
-- Teach Bluetooth mouse routines on the HDMI picture in the mouse and keyboard panel. Use `mouse_routine_save` with a name, an interval in seconds and ordered move/click steps with normalized coordinates and optional delays. `mouse_routine_start` plays once with `repeat=false` or repeats until stopped. `mouse_routine_status` lists saved routines and playback progress. `mouse_routine_stop` cancels playback.
+- Build Bluetooth keyboard and mouse macros in the input panel. `input_macro_save` takes a name, cycle interval and ordered steps. Use `move` or `click` with normalized x/y, or `text` with a printable line of up to 240 characters. Baird schedules playback and sends each action to its paired device. Each step accepts a delay. Use `input_macro_start` with `repeat=false` for one run, `input_macro_status` for progress, and `input_macro_stop` to cancel pending steps. The original `mouse_routine_*` names use the same store and player.
 
 - Show another computer's screen live (HDMI → AVerMedia GL310 / C875) in the Hoard window or a browser tab, with
   sound, < 1 s delay, no re-encoding.

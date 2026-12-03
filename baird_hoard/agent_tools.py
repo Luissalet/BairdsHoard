@@ -497,13 +497,13 @@ TOOLS: list[Tool] = [
          MousePoint, ann(idempotent=True), lambda s, a: mouse_request("move", a.x, a.y)),
     Tool("mouse_click", _d("Move to the specified screen point, then perform one left click. Check the picture after the click."),
          MousePoint, ann(idempotent=False), lambda s, a: mouse_request("click", a.x, a.y)),
-    Tool("mouse_routine_status", _d("List saved mouse routines and the current run, step, completed cycles and error."),
+    Tool("input_macro_status", _d("List saved keyboard and mouse macros and the current run, step, completed cycles and error."),
          Empty, ann(read_only=True), lambda s, a: s.mouse_routines.status()),
-    Tool("mouse_routine_save", _d("Save or replace a named sequence of Bluetooth mouse moves and left clicks. Saving sends no input."),
+    Tool("input_macro_save", _d("Save a named sequence of Bluetooth mouse moves, left clicks and printable keyboard text. Baird schedules each step and cycle. Each step can have a delay. Saving sends no input."),
          MouseRoutine, ann(idempotent=True), lambda s, a: s.mouse_routines.save(a)),
-    Tool("mouse_routine_start", _d("Play a saved routine on the paired Bluetooth mouse. Set repeat=false for one cycle."),
+    Tool("input_macro_start", _d("Play a saved macro using the paired Bluetooth devices for its steps. Set repeat=false for one cycle."),
          RoutineStart, ann(idempotent=False), lambda s, a: s.mouse_routines.start(a)),
-    Tool("mouse_routine_stop", _d("Stop playback, including any pending delay."),
+    Tool("input_macro_stop", _d("Stop playback, including any pending delay."),
          Empty, ann(idempotent=True), lambda s, a: s.mouse_routines.stop()),
     Tool("hotkeys_status", _d("The global shortcuts for screenshot and clip: which combinations are registered and the last press.",
                               "Change them with settings_set (hotkey_shot, hotkey_clip, hotkeys_enabled)."),
@@ -584,6 +584,9 @@ def _bind_source(tool: Tool) -> Tool:
 
 
 TOOLS = [_bind_source(tool) for tool in TOOLS]
+# Keep clients using the original mouse routine catalogue on the same runner and store.
+TOOLS += [replace(tool, name=tool.name.replace("input_macro_", "mouse_routine_", 1))
+          for tool in TOOLS if tool.name.startswith("input_macro_")]
 TOOLS_BY_NAME = {t.name: t for t in TOOLS}
 
 

@@ -84,7 +84,7 @@ async function snapshot() {
 }
 document.querySelector("#snapshot").onclick = snapshot;
 const routines = mountMouseRoutines({
-  call: (name, args) => post("/api/ui/call", { name: "mouse_routine_" + name, arguments: args }),
+  call: (name, args) => post("/api/ui/call", { name: "input_macro_" + name, arguments: args }),
   snapshot, point: () => ({ x: mouseX.valueAsNumber / 100, y: mouseY.valueAsNumber / 100 })
 });
 picture.onclick = event => {

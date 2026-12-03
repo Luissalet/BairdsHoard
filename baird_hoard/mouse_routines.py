@@ -1,15 +1,15 @@
-"""Saved sequences of absolute Bluetooth mouse actions, run by the Baird process."""
+"""Saved sequences of Bluetooth mouse and keyboard actions, run by Baird."""
 from contextlib import contextmanager
 from pathlib import Path
 from threading import Event, RLock, Thread, TIMEOUT_MAX
 from time import monotonic
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 from .errors import BairdError
 from .hoard_link.atomic import read_json, write_json_atomic
-from .keyboard import mouse_request
+from .keyboard import keyboard_request, mouse_request
 
 
 class MousePoint(BaseModel):
@@ -17,9 +17,24 @@ class MousePoint(BaseModel):
     y: float = Field(ge=0, le=1, allow_inf_nan=False, description="Vertical fraction of the full destination screen, top to bottom.")
 
 
-class MouseStep(MousePoint):
-    action: Literal["move", "click"]
+class TimedStep(BaseModel):
     delay_s: float = Field(default=0, ge=0, le=TIMEOUT_MAX, description="Seconds to wait before this step.")
+
+
+class MouseStep(MousePoint, TimedStep):
+    action: Literal["move", "click"]
+
+
+class TextStep(TimedStep):
+    action: Literal["text"]
+    text: str = Field(min_length=1, max_length=240)
+
+    @field_validator("text")
+    @classmethod
+    def printable(cls, text):
+        if not text.isprintable():
+            raise ValueError("Cada paso de texto admite una línea de caracteres imprimibles.")
+        return text
 
 
 class RoutineName(BaseModel):
@@ -27,7 +42,7 @@ class RoutineName(BaseModel):
 
 
 class MouseRoutine(RoutineName):
-    steps: list[MouseStep] = Field(min_length=1)
+    steps: list[Annotated[MouseStep | TextStep, Field(discriminator="action")]] = Field(min_length=1)
     interval_s: float = Field(gt=0, le=TIMEOUT_MAX, description="Seconds between cycle starts. Cycles never overlap.")
 
 
@@ -104,7 +119,10 @@ class MouseRoutines:
                         self.run["step"] = index
                     if self.cancel.wait(step.delay_s):
                         return
-                    self.send(step.action, step.x, step.y, dispatch_guard=self._dispatch_guard)
+                    if isinstance(step, TextStep):
+                        keyboard_request(step.text, dispatch_guard=self._dispatch_guard)
+                    else:
+                        self.send(step.action, step.x, step.y, dispatch_guard=self._dispatch_guard)
                 with self.lock:
                     self.run["cycles"] += 1
                 if not repeat:

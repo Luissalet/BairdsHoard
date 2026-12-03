@@ -11,7 +11,8 @@ export function mountMouseRoutines({ call, snapshot, point }) {
   function controls() {
     const data = draft();
     const valid = data.name && data.interval_s > 0 && steps.length &&
-      steps.every(step => Number.isFinite(step.delay_s) && step.delay_s >= 0);
+      steps.every(step => Number.isFinite(step.delay_s) && step.delay_s >= 0 &&
+        (step.action !== "text" || step.text.length > 0));
     const original = routines.find(item => item.name === data.name);
     const matches = original && original.interval_s === data.interval_s && original.steps.length === steps.length &&
       steps.every((step, i) => Object.keys(step).every(key => step[key] === original.steps[i][key]));
@@ -19,21 +20,45 @@ export function mountMouseRoutines({ call, snapshot, point }) {
     el("routine-start").disabled = el("routine-once").disabled = busy || active || !matches;
     el("routine-stop").disabled = busy || !active;
   }
+  function button(caption, click) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "btn small ghost";
+    b.textContent = caption;
+    b.onclick = click;
+    return b;
+  }
+  function textField(row, step) {
+    const label = document.createElement("label"), input = document.createElement("input");
+    label.textContent = "Texto ";
+    input.type = "text";
+    input.maxLength = 240;
+    input.value = step.text;
+    input.oninput = () => { step.text = input.value; controls(); };
+    label.append(input);
+    row.append(label);
+  }
+  function mouseFields(row, step, i) {
+    const marker = document.createElement("span");
+    marker.textContent = i + 1;
+    marker.style.left = (step.x * 100) + "%";
+    marker.style.top = (step.y * 100) + "%";
+    points.append(marker);
+    const action = document.createElement("select");
+    action.setAttribute("aria-label", "Acción del paso " + (i + 1));
+    action.add(new Option("Hacer clic", "click"));
+    action.add(new Option("Mover puntero", "move"));
+    action.value = step.action;
+    action.onchange = () => { step.action = action.value; controls(); };
+    row.append(action, (100 * step.x).toFixed(1) + "%, " + (100 * step.y).toFixed(1) + "% ");
+  }
   function renderSteps() {
     list.replaceChildren();
     points.replaceChildren();
     steps.forEach((step, i) => {
-      const marker = document.createElement("span");
-      marker.textContent = i + 1;
-      marker.style.left = (step.x * 100) + "%";
-      marker.style.top = (step.y * 100) + "%";
-      points.append(marker);
-      const row = document.createElement("li"), action = document.createElement("select");
-      action.setAttribute("aria-label", "Acción del paso " + (i + 1));
-      action.add(new Option("Hacer clic", "click"));
-      action.add(new Option("Mover puntero", "move"));
-      action.value = step.action;
-      action.onchange = () => { step.action = action.value; controls(); };
+      const row = document.createElement("li");
+      if (step.action === "text") textField(row, step);
+      else mouseFields(row, step, i);
       const label = document.createElement("label"), delay = document.createElement("input");
       delay.type = "number";
       delay.min = "0";
@@ -41,13 +66,15 @@ export function mountMouseRoutines({ call, snapshot, point }) {
       delay.value = step.delay_s;
       delay.oninput = () => { step.delay_s = delay.valueAsNumber; controls(); };
       label.append("Esperar ", delay, " s antes");
-      const remove = document.createElement("button");
-      remove.type = "button";
-      remove.className = "btn small ghost";
-      remove.textContent = "Quitar";
+      const earlier = button("Subir", () => {
+        [steps[i - 1], steps[i]] = [steps[i], steps[i - 1]];
+        renderSteps();
+      });
+      earlier.disabled = i === 0;
+      earlier.setAttribute("aria-label", "Subir paso " + (i + 1));
+      const remove = button("Quitar", () => { steps.splice(i, 1); renderSteps(); });
       remove.setAttribute("aria-label", "Quitar paso " + (i + 1));
-      remove.onclick = () => { steps.splice(i, 1); renderSteps(); };
-      row.append(action, label, (100 * step.x).toFixed(1) + "%, " + (100 * step.y).toFixed(1) + "% ", remove);
+      row.append(label, earlier, remove);
       list.append(row);
     });
     controls();
@@ -72,6 +99,11 @@ export function mountMouseRoutines({ call, snapshot, point }) {
     renderSteps();
   }
   el("add-point").onclick = addPoint;
+  el("add-text").onclick = () => {
+    steps.push({ action: "text", text: "", delay_s: 0 });
+    renderSteps();
+    list.lastElementChild.querySelector("input").focus();
+  };
   saved.onchange = () => {
     const item = routines.find(item => item.name === saved.value);
     name.value = item?.name || "";

@@ -5,6 +5,8 @@ import pytest
 
 from baird_hoard.errors import BairdError
 from baird_hoard.mouse_routines import MouseRoutine, MouseRoutines, RoutineStart
+from baird_hoard.keyboard import PROTOCOL
+from .test_keyboard import connect
 
 
 def plan(interval=.08, delay=.02):
@@ -80,3 +82,27 @@ def test_error_stops_without_retry(tmp_path):
     routines.worker.join(2)
     assert sent == ["move"]
     assert routines.status()["run"] == {"state": "error", "name": "Demo", "step": 1, "cycles": 0, "error": "Sin ratón"}
+
+
+def test_mixed_macro_dispatches_text_between_clicks(tmp_path, monkeypatch):
+    status = {"protocol": PROTOCOL, "paired": True}
+    device = connect(monkeypatch, [status, {"sent": 4}])
+    def click(action, x, y, *, dispatch_guard):
+        with dispatch_guard():
+            device.requests.append({"op": action})
+
+    macros = MouseRoutines(tmp_path / "routines.json", click)
+    macros.save(MouseRoutine(name="Mixed", interval_s=5, steps=[
+        {"action": "click", "x": .2, "y": .7}, {"action": "text", "text": "año "},
+        {"action": "move", "x": .3, "y": .8}]))
+    macros.start(RoutineStart(name="Mixed", repeat=False))
+    macros.worker.join(2)
+    assert macros.status()["run"]["state"] == "completed"
+    assert device.requests == [{"op": "click"}, {"op": "status"},
+                               {"op": "text", "protocol": PROTOCOL, "text": "año "}, {"op": "move"}]
+
+
+@pytest.mark.parametrize("step", [{"action": "keys", "chord": "Tab"}, {"action": "text", "text": "two\nlines"}])
+def test_invalid_keyboard_step_is_rejected_before_save(step):
+    with pytest.raises(ValueError):
+        MouseRoutine(name="Bad", interval_s=10, steps=[step])

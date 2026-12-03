@@ -25,6 +25,7 @@
     #routine-steps { padding-left:1.7rem; }
     #routine-steps li { margin:.5rem 0; }
     #routine-steps input { width:5em; padding:.25em; }
+    #routine-steps input[type=text] { width:min(19em, 100%); }
     #routine-steps label { display:inline; margin:0; }
     #routine-steps li > * { margin:.2rem .4rem .2rem 0; }
     #routine-editor select, #routine-editor input { background:var(--hoard-surface); color:var(--hoard-text); border:1px solid var(--hoard-border); border-radius:var(--hoard-radius); }
@@ -54,13 +55,16 @@
     </div>
     <p id="mouse-result" role="status"></p>
     <section id="routine-editor" aria-labelledby="routine-title">
-      <h2 id="routine-title">Secuencias de ratón</h2>
+      <h2 id="routine-title">Macros de teclado y ratón</h2>
       <label for="routine-saved">Secuencia guardada</label>
       <select id="routine-saved" class="btn"><option value="">Nueva secuencia</option></select>
       <label for="routine-name">Nombre</label>
       <input id="routine-name" maxlength="100" autocomplete="off">
       <ol id="routine-steps" aria-label="Pasos de la secuencia"></ol>
-      <button id="add-point" class="btn ghost" type="button" disabled>Añadir el punto seleccionado</button>
+      <div class="controls">
+        <button id="add-point" class="btn ghost" type="button" disabled>Añadir el punto seleccionado</button>
+        <button id="add-text" class="btn ghost" type="button">Añadir texto</button>
+      </div>
       <label for="routine-interval">Segundos entre el inicio de cada vuelta</label>
       <input id="routine-interval" type="number" step="any" value="10" required>
       <div class="controls">
