@@ -27,8 +27,8 @@ watch_add makes a rule that watches a zone and alerts the person (through the Hu
 enhance_set turns the GPU enhancement on and chooses the effects (denoise, upscale, sharpen, interpolate, hdr): the live view, clips and recordings then use the enhanced picture (screen_look and screenshots stay the original). enhance_status shows what it does now and what each effect costs per frame; enhance_benchmark measures that cost on a sample; media_enhance writes an enhanced copy of a saved video.
 Copilot mode guides the person live on that screen: copilot_show draws steps over the live picture (a red dot where to click, boxes, arrows, the text to type, the keys to press) with one short instruction each as a subtitle under it, and Baird moves from step to step by itself by watching the screen, so send the whole plan in one call and let it wait (wait_s); it answers when the plan is done or the person needs you, with the picture. Its message is you talking to the person in the conversation beside the picture, where they can write back (event say). Point at things by the text they show ("click": "Guardar") whenever they have one: no look needed and it follows scrolling. copilot_look is the cheap way to see the screen while guiding (nothing is saved), copilot_find says where a text is, copilot_wait waits for the person, copilot_stop ends the session. The person clicks and types during guidance.
 For the physical Bluetooth devices, mouse_status and keyboard_status report USB presence, enabled state and paired connection.
-For a requested mouse move or single click, use mouse_move or mouse_click with x and y in 0..1 on the full HDMI picture.
-The local /keyboard.html panel sends a requested line of text using the Spanish keyboard layout. Each device has its own switch
+For a requested mouse move or single click, use mouse_move or mouse_click with x and y in 0..1 on the destination desktop, excluding capture borders. Check pointer alignment with mouse_move first.
+During an active HDMI session, focus the intended field, call copilot_type_text with the requested line and inspect the draft. The local /keyboard.html panel also supports typing. Each device has its own switch
 in Baird. An inactive device leaves visual copilot guidance available. GET /copilot describes both modes.
 A captured picture may contain private information. Describe what the task needs."""
 
@@ -45,6 +45,21 @@ def _d(first: str, detail: str = "", synonyms: str = "") -> str:
 class MousePoint(BaseModel):
     x: float = Field(ge=0, le=1, allow_inf_nan=False, description="Horizontal fraction of the full destination screen, left to right.")
     y: float = Field(ge=0, le=1, allow_inf_nan=False, description="Vertical fraction of the full destination screen, top to bottom.")
+
+
+class CopilotTypeArgs(BaseModel):
+    text: str = Field(min_length=1, max_length=240, description="One printable line in the Spanish keyboard layout.")
+
+
+def _copilot_type_text(svc: Services, args: CopilotTypeArgs):
+    if not args.text.isprintable():
+        raise BairdError("invalid", "El teclado admite una sola línea de texto imprimible.")
+    with svc.sources.lock:
+        if svc.sources.status()["mode"] != "hdmi":
+            raise BairdError("source_mismatch", "Selecciona la fuente HDMI en Baird.", status=409)
+        if not svc.settings["copilot"]["enabled"] or svc.copilot.status()["session"] != "active":
+            raise BairdError("conflict", "La escritura necesita una sesión activa del copiloto.")
+        return keyboard_request(args.text)
 
 
 class RegionArg(BaseModel):
@@ -438,7 +453,9 @@ TOOLS: list[Tool] = [
          WatchIdArgs, ann(), _watch_check, timeout_s=150),
     Tool("watch_events", _d("The latest alerts the watch rules fired, newest first."), WatchEventsArgs, ann(read_only=True),
          lambda s, a: {"events": s.watch.events(a.limit)}),
-    Tool("keyboard_status", _d("Check the attached USB keyboard bridge and its Bluetooth connection. Open /keyboard.html to type from Baird."),
+    Tool("copilot_type_text", _d("Type the requested line into the focused field using the paired HDMI computer's Bluetooth keyboard. Inspect the draft before sending or retrying."),
+         CopilotTypeArgs, ann(idempotent=False), _copilot_type_text, timeout_s=65),
+    Tool("keyboard_status", _d("Check the attached USB keyboard bridge and its Bluetooth connection."),
          Empty, ann(read_only=True), lambda s, a: keyboard_request()),
     Tool("mouse_status", _d("Check the USB mouse bridge and its Bluetooth connection."), Empty, ann(read_only=True),
          lambda s, a: mouse_request()),
@@ -533,4 +550,6 @@ def tool_catalog() -> list[dict[str, Any]]:
 
 
 def call_tool(svc: Services, name: str, arguments: Optional[dict[str, Any]], caller: str = "agent") -> Any:
+    if name == "copilot_type_text" and caller != "agent":
+        raise BairdError("forbidden", "Usa la conexión autenticada del copiloto o el panel local de teclado.", status=403)
     return _call_tool(TOOLS_BY_NAME, svc, name, arguments)

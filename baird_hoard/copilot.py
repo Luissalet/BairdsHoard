@@ -1253,10 +1253,10 @@ Now: capture {capture.get('state', 'unknown')} ({picture}), {session}.
 ## Physical HDMI input
 Read mouse_status and keyboard_status via MCP or GET {base}/api/input/status (both boards).
 Check usb, enabled and paired. If off, guide visually; the person controls the switches in Baird.
-For a requested pointer action, use mouse_move or mouse_click (one left click) with x,y in 0..1 on the full
-HDMI picture (screen_look, source.mode="hdmi", save=false). HTTP: POST {base}/api/ui/call with name and arguments.
-For text, focus the destination field and use “Enviar texto” at {base}/keyboard.html (one line, 240 characters,
-Spanish layout, no Enter). The click/type/keys marks below only draw instructions.
+Use mouse_move then mouse_click with x,y in 0..1 across the destination desktop, excluding black borders. Check the
+pointer in the HDMI image before clicking. HTTP: POST {base}/api/ui/call with name and arguments for the mouse.
+In an active HDMI session, focus the field, call copilot_type_text via MCP with {{"text":"..."}} and check the draft.
+It types one line (240 characters, Spanish layout). The local panel is at {base}/keyboard.html. Step marks only draw.
 
 ## The loop: one call per batch
 1. Look    GET  {base}/copilot/look.jpg            the screen as a JPEG (?w=1024 by default, ?region=x,y,w,h zooms)
