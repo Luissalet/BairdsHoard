@@ -5,6 +5,11 @@
 const sourceControls = (() => {
   const lang = new URLSearchParams(location.search).get('lang') || navigator.language;
   const english = /^en(?:-|$)/i.test(lang);
+  const keyboardLink = document.createElement('a');
+  keyboardLink.href = '/keyboard.html';
+  keyboardLink.className = 'btn ghost';
+  keyboardLink.textContent = english ? 'Bluetooth keyboard' : 'Teclado Bluetooth';
+  document.querySelector('.top-actions').append(keyboardLink);
   const text = english ? {
     source: 'Source', hdmi: 'Capture card', monitor: 'Other display', overlay: 'Overlay',
     display: 'Display', choose: 'Choose a display', noDisplays: 'No displays available',

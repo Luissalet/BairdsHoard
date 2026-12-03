@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="es" data-hoard-app="baird">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Teclado Bluetooth · Baird</title>
+  <link rel="icon" href="/icon-192.png">
+  <link rel="stylesheet" href="/hoard-theme.css">
+  <link rel="stylesheet" href="/app.css">
+  <style>
+    main { max-width: 39rem; margin: 4vh auto; padding: 1.5rem; }
+    h1 { margin: 1.5rem 0 .4rem; }
+    label { display: block; margin: 1.8rem 0 .4rem; }
+    input { width: 100%; padding: .8rem; font: inherit; }
+    .controls { display: flex; gap: .6rem; flex-wrap: wrap; margin: 1rem 0; }
+    #result { white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <main>
+    <a href="/">← Baird</a>
+    <h1>Teclado Bluetooth</h1>
+    <p id="state" role="status">Comprobando la placa…</p>
+    <p>En el equipo de destino, empareja <strong>Bluetooth-Mouse B</strong>, selecciona el teclado español de España y coloca el cursor donde quieras escribir.</p>
+    <label for="text">Texto para el equipo de destino</label>
+    <input id="text" type="text" maxlength="240" autocomplete="off" spellcheck="false">
+    <div class="controls">
+      <button id="send" class="btn" type="button" disabled>Enviar texto</button>
+      <button id="refresh" class="btn ghost" type="button">Comprobar conexión</button>
+    </div>
+    <p id="result" role="status"></p>
+  </main>
+  <script src="/keyboard.js"></script>
+</body>
+</html>

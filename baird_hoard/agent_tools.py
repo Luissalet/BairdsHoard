@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from .agent_sources import SourceArgs, SourceBoundArgs, SourceUndoArgs, call_on_source
 from .enhance import DEFAULT_ENHANCE, EFFECT_KEYS, OFF, demo_sample, effects_on, normalize_enhance
 from .errors import BairdError
+from .keyboard import keyboard_request
 from .hoard_link.agentkit import Empty, Tool, ann
 from .hoard_link.agentkit import call_tool as _call_tool
 from .hoard_link.agentkit import tool_catalog as _catalog
@@ -428,6 +429,8 @@ TOOLS: list[Tool] = [
          WatchIdArgs, ann(), _watch_check, timeout_s=150),
     Tool("watch_events", _d("The latest alerts the watch rules fired, newest first."), WatchEventsArgs, ann(read_only=True),
          lambda s, a: {"events": s.watch.events(a.limit)}),
+    Tool("keyboard_status", _d("Check the attached USB keyboard bridge and its Bluetooth connection. Open /keyboard.html to type from Baird."),
+         Empty, ann(read_only=True), lambda s, a: keyboard_request()),
     Tool("hotkeys_status", _d("The global shortcuts for screenshot and clip: which combinations are registered and the last press.",
                               "Change them with settings_set (hotkey_shot, hotkey_clip, hotkeys_enabled)."),
          Empty, ann(read_only=True), lambda s, a: s.hotkeys.status(s.settings["hotkeys_enabled"])),
