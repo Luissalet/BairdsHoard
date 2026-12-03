@@ -1,23 +1,37 @@
-"""USB data channel to a paired Bluetooth keyboard with the Windows Spanish layout."""
+"""One USB data channel per Bluetooth input device."""
 import json
+import os
+import struct
 import time
 import usb_cdc
 from adafruit_ble import BLERadio
 from adafruit_ble.advertising.standard import ProvideServicesAdvertisement
 from adafruit_ble.services.standard.hid import DEFAULT_HID_DESCRIPTOR, HIDService
-from adafruit_hid.keyboard import Keyboard
-from keyboard_layout_win_es import KeyboardLayout
-
-NAME = "Bluetooth-Mouse B"
-PROTOCOL = "baird-keyboard/1"
+MOUSE = os.getenv("BAIRD_HID_ROLE") == "mouse"
+NAME = "Bluetooth-Mouse B" if MOUSE else "Baird Keyboard"
+PROTOCOL = "baird-mouse/1" if MOUSE else "baird-keyboard/1"
 radio = BLERadio()
 radio.name = NAME
-# The first top-level collection in this library descriptor is the keyboard.
-hid = HIDService(hid_descriptor=DEFAULT_HID_DESCRIPTOR.split(b"\xc0", 1)[0] + b"\xc0")
-keyboard = Keyboard(hid.devices)
-layout = KeyboardLayout(keyboard)
+if MOUSE:
+    # Generic Desktop Mouse / Pointer. Two buttons, six padding bits, then two
+    # absolute 16-bit screen coordinates with a logical range of 0..32767.
+    descriptor = (
+        b"\x05\x01\x09\x02\xa1\x01\x85\x02\x09\x01\xa1\x00"
+        b"\x05\x09\x19\x01\x29\x02\x15\x00\x25\x01\x75\x01\x95\x02\x81\x02"
+        b"\x75\x06\x95\x01\x81\x03\x05\x01\x09\x30\x09\x31\x15\x00"
+        b"\x26\xff\x7f\x75\x10\x95\x02\x81\x02\xc0\xc0"
+    )
+    hid = HIDService(hid_descriptor=descriptor)
+    pointer = hid.devices[0]
+else:
+    from adafruit_hid.keyboard import Keyboard
+    from keyboard_layout_win_es import KeyboardLayout
+
+    hid = HIDService(hid_descriptor=DEFAULT_HID_DESCRIPTOR.split(b"\xc0", 1)[0] + b"\xc0")
+    keyboard = Keyboard(hid.devices)
+    layout = KeyboardLayout(keyboard)
 advertisement = ProvideServicesAdvertisement(hid)
-advertisement.appearance = 961
+advertisement.appearance = 962 if MOUSE else 961
 advertisement.complete_name = NAME
 port = usb_cdc.data
 port.write_timeout = 0.3
@@ -34,10 +48,28 @@ def handle(packet):
     peer = paired_peer()
     if packet.get("op") == "status":
         return {"protocol": PROTOCOL, "name": NAME, "paired": peer is not None}
-    if packet.get("op") != "text" or packet.get("protocol") != PROTOCOL:
+    if packet.get("protocol") != PROTOCOL:
         return {"error": "protocol"}
     if peer is None:
         return {"error": "offline", "sent": 0}
+    if MOUSE:
+        action = packet.get("op")
+        x, y = packet.get("x"), packet.get("y")
+        if action not in ("move", "click") or not all(type(v) is int and 0 <= v <= 32767 for v in (x, y)):
+            return {"error": "invalid"}
+        released = struct.pack("<BHH", 0, x, y)
+        pointer.send_report(released)
+        if action == "click":
+            time.sleep(0.04)
+            try:
+                pointer.send_report(struct.pack("<BHH", 1, x, y))
+                time.sleep(0.05)
+            finally:
+                if peer.connected:
+                    pointer.send_report(released)
+        return {"action": action, "x": x, "y": y}
+    if packet.get("op") != "text":
+        return {"error": "protocol"}
     text = packet.get("text")
     if not isinstance(text, str) or not 1 <= len(text) <= 240:
         return {"error": "length", "sent": 0}

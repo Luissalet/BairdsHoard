@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Teclado Bluetooth · Baird</title>
+  <title>Ratón y teclado Bluetooth · Baird</title>
   <link rel="icon" href="/icon-192.png">
   <link rel="stylesheet" href="/hoard-theme.css">
   <link rel="stylesheet" href="/app.css">
@@ -14,14 +14,32 @@
     input { width: 100%; padding: .8rem; font: inherit; }
     .controls { display: flex; gap: .6rem; flex-wrap: wrap; margin: 1rem 0; }
     #result { white-space: pre-wrap; }
+    #picture { display:block; max-width:100%; padding:0; cursor:crosshair; }
+    #picture[hidden] { display:none; }
+    .coordinates { display:flex; gap:1rem; }
+    .coordinates label { margin:.5rem 0; }
   </style>
 </head>
 <body>
   <main>
     <a href="/">← Baird</a>
-    <h1>Teclado Bluetooth</h1>
+    <h1>Ratón y teclado Bluetooth</h1>
+    <h2>Ratón</h2>
+    <p id="mouse-state" role="status">Comprobando el ratón…</p>
+    <button id="snapshot" class="btn ghost" type="button">Ver pantalla HDMI</button>
+    <img id="picture" alt="Selecciona un punto de la pantalla de destino" hidden>
+    <div class="coordinates">
+      <label>Horizontal (%) <input id="mouse-x" type="number" min="0" max="100" step="any"></label>
+      <label>Vertical (%) <input id="mouse-y" type="number" min="0" max="100" step="any"></label>
+    </div>
+    <div class="controls">
+      <button id="move" class="btn" type="button" disabled>Mover puntero</button>
+      <button id="click" class="btn" type="button" disabled>Hacer clic</button>
+    </div>
+    <p id="mouse-result" role="status"></p>
+    <h2>Teclado</h2>
     <p id="state" role="status">Comprobando la placa…</p>
-    <p>En el equipo de destino, empareja <strong>Bluetooth-Mouse B</strong>, selecciona el teclado español de España y coloca el cursor donde quieras escribir.</p>
+    <p>Empareja <strong>Baird Keyboard</strong> en el equipo de destino y selecciona la distribución española de España.</p>
     <label for="text">Texto para el equipo de destino</label>
     <input id="text" type="text" maxlength="240" autocomplete="off" spellcheck="false">
     <div class="controls">

@@ -8,7 +8,7 @@ const sourceControls = (() => {
   const keyboardLink = document.createElement('a');
   keyboardLink.href = '/keyboard.html';
   keyboardLink.className = 'btn ghost';
-  keyboardLink.textContent = english ? 'Bluetooth keyboard' : 'Teclado Bluetooth';
+  keyboardLink.textContent = english ? 'Bluetooth mouse and keyboard' : 'Ratón y teclado Bluetooth';
   document.querySelector('.top-actions').append(keyboardLink);
   const text = english ? {
     source: 'Source', hdmi: 'Capture card', monitor: 'Other display', overlay: 'Overlay',

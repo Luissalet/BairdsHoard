@@ -6,7 +6,7 @@ import serial
 from serial.tools import list_ports
 
 from baird_hoard.errors import BairdError
-from baird_hoard.keyboard import BOARD, PROTOCOL, keyboard_request
+from baird_hoard.keyboard import BOARD, MOUSE_PROTOCOL, PROTOCOL, keyboard_request, mouse_request
 
 
 class Device:
@@ -59,3 +59,15 @@ def test_usb_disconnected(monkeypatch):
     assert keyboard_request() == {"usb": False, "paired": False}
     with pytest.raises(BairdError):
         keyboard_request("hola")
+
+
+def test_two_roles_share_usb_profile(monkeypatch):
+    keyboard = Device([{"protocol": PROTOCOL, "paired": True}])
+    mouse = Device([{"protocol": MOUSE_PROTOCOL, "paired": True}, {"action": "click", "x": 32767, "y": 0}])
+    devices = {"COM9": keyboard, "COM6": mouse}
+    ports = [SimpleNamespace(vid=BOARD[0], pid=BOARD[1], device=name) for name in devices]
+    monkeypatch.setattr(list_ports, "comports", lambda: ports)
+    monkeypatch.setattr(serial, "Serial", lambda device, *args, **kwargs: devices[device])
+    assert mouse_request("click", 1, 0)["action"] == "click"
+    assert keyboard.requests == [{"op": "status"}]
+    assert mouse.requests[-1] == {"op": "click", "protocol": MOUSE_PROTOCOL, "x": 32767, "y": 0}

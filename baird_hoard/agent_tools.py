@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from .agent_sources import SourceArgs, SourceBoundArgs, SourceUndoArgs, call_on_source
 from .enhance import DEFAULT_ENHANCE, EFFECT_KEYS, OFF, demo_sample, effects_on, normalize_enhance
 from .errors import BairdError
-from .keyboard import keyboard_request
+from .keyboard import keyboard_request, mouse_request
 from .hoard_link.agentkit import Empty, Tool, ann
 from .hoard_link.agentkit import call_tool as _call_tool
 from .hoard_link.agentkit import tool_catalog as _catalog
@@ -36,6 +36,11 @@ def _d(first: str, detail: str = "", synonyms: str = "") -> str:
     if synonyms:
         parts.append("Sinónimos: " + synonyms)
     return "\n".join(parts)
+
+
+class MousePoint(BaseModel):
+    x: float = Field(ge=0, le=1, allow_inf_nan=False, description="Horizontal fraction of the full destination screen, left to right.")
+    y: float = Field(ge=0, le=1, allow_inf_nan=False, description="Vertical fraction of the full destination screen, top to bottom.")
 
 
 class RegionArg(BaseModel):
@@ -431,6 +436,12 @@ TOOLS: list[Tool] = [
          lambda s, a: {"events": s.watch.events(a.limit)}),
     Tool("keyboard_status", _d("Check the attached USB keyboard bridge and its Bluetooth connection. Open /keyboard.html to type from Baird."),
          Empty, ann(read_only=True), lambda s, a: keyboard_request()),
+    Tool("mouse_status", _d("Check the USB mouse bridge and its Bluetooth connection."), Empty, ann(read_only=True),
+         lambda s, a: mouse_request()),
+    Tool("mouse_move", _d("Move the paired Bluetooth pointer to a point on the destination screen."),
+         MousePoint, ann(idempotent=True), lambda s, a: mouse_request("move", a.x, a.y)),
+    Tool("mouse_click", _d("Move to the specified screen point, then perform one left click. Check the picture after the click."),
+         MousePoint, ann(idempotent=False), lambda s, a: mouse_request("click", a.x, a.y)),
     Tool("hotkeys_status", _d("The global shortcuts for screenshot and clip: which combinations are registered and the last press.",
                               "Change them with settings_set (hotkey_shot, hotkey_clip, hotkeys_enabled)."),
          Empty, ann(read_only=True), lambda s, a: s.hotkeys.status(s.settings["hotkeys_enabled"])),

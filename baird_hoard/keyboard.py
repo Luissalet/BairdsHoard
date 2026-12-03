@@ -1,11 +1,13 @@
 """Identify the keyboard bridge by its USB profile and firmware handshake."""
 import json
+from contextlib import ExitStack
 from threading import Lock
 from time import sleep
 
 from .errors import BairdError
 
 PROTOCOL = "baird-keyboard/1"
+MOUSE_PROTOCOL = "baird-mouse/1"
 BOARD = (0x239A, 0x80B4)
 _lock = Lock()
 
@@ -23,33 +25,61 @@ def _exchange(port, packet):
 
 
 def keyboard_request(text=None):
+    packet = {"op": "text", "text": text} if text is not None else None
+    return _request(PROTOCOL, packet)
+
+
+def mouse_request(action=None, x=None, y=None):
+    if action is None:
+        return _request(MOUSE_PROTOCOL, None)
+    if action not in ("move", "click") or not all(isinstance(v, (float, int)) and 0 <= v <= 1 for v in (x, y)):
+        raise BairdError("invalid", "Elige un punto de la pantalla entre 0 y 1 en ambos ejes.")
+    return _request(MOUSE_PROTOCOL, {"op": action, "x": round(x * 32767), "y": round(y * 32767)})
+
+
+def _request(protocol, packet):
     try:
         import serial
         from serial.tools import list_ports
     except ImportError as exc:
         raise BairdError("unavailable", "Instala pyserial en el entorno de Baird para conectar la placa.") from exc
     if not _lock.acquire(blocking=False):
-        raise BairdError("busy", "El teclado está ocupado.")
+        raise BairdError("busy", "Baird está usando las placas USB.")
     try:
         ports = [p for p in list_ports.comports() if (p.vid, p.pid) == BOARD]
-        if len(ports) > 1:
-            raise BairdError("conflict", "Conecta solo la placa de teclado que quieras usar.")
-        if not ports:
-            if text is not None:
-                raise BairdError("no_device", "Conecta la placa por USB al PC de Baird.")
-            return {"usb": False, "paired": False}
-        with serial.Serial(ports[0].device, 115200, timeout=1.5, write_timeout=2) as port:
-            sleep(0.06)  # Let the device observe DTR before sending the first frame.
-            status = _exchange(port, {"op": "status"})
-            if status.get("protocol") != PROTOCOL:
-                raise BairdError("no_device", "La placa no responde como teclado de Baird.")
-            if text is None:
-                return {**status, "usb": True, "port": ports[0].device}
+        with ExitStack() as opened:
+            matches = []
+            unreadable = False
+            for candidate in ports:
+                try:
+                    port = opened.enter_context(serial.Serial(candidate.device, 115200, timeout=1.5, write_timeout=2))
+                    sleep(0.06)  # Let the device observe DTR before sending the first frame.
+                    status = _exchange(port, {"op": "status"})
+                except (OSError, ValueError):
+                    unreadable = True
+                    continue
+                if status.get("protocol") == protocol:
+                    matches.append((port, status, candidate.device))
+            if len(matches) > 1:
+                raise BairdError("conflict", "Hay dos placas con la misma función. Selecciona una desconectando la otra.")
+            if not matches:
+                if unreadable:
+                    raise BairdError("unavailable", "Una placa USB no responde.")
+                if packet is not None:
+                    raise BairdError("no_device", "Conecta la placa correspondiente por USB al PC de Baird.")
+                return {"usb": False, "paired": False}
+            port, status, device = matches[0]
+            if packet is None:
+                return {**status, "usb": True, "port": device}
             if not status.get("paired"):
-                raise BairdError("conflict", "Empareja el teclado en el equipo de destino.")
+                raise BairdError("conflict", "Empareja el dispositivo en el equipo de destino.")
             port.timeout = 45
-            reply = _exchange(port, {"op": "text", "protocol": PROTOCOL, "text": text})
-            if reply.get("sent") == len(text) and "error" not in reply:
+            reply = _exchange(port, {**packet, "protocol": protocol})
+            if protocol == MOUSE_PROTOCOL:
+                if reply == {"action": packet["op"], "x": packet["x"], "y": packet["y"]}:
+                    return reply
+                raise BairdError("failed", "Movimiento o clic sin confirmar. Comprueba el puntero antes de repetir.")
+            if reply.get("sent") == len(packet["text"]) and "error" not in reply:
                 return reply
             if reply.get("error") == "character":
                 raise BairdError("invalid", "El texto contiene un carácter sin tecla en español de España.")
