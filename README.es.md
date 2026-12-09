@@ -30,7 +30,7 @@ Baird's Hoard convierte una capturadora HDMI en una herramienta para trabajar co
 | **Vista mini** (`P`) | Ventana picture-in-picture siempre encima para vigilar el otro ordenador. |
 | **Copilot** | Un asistente te guía en directo mientras sigues trabajando en el otro ordenador. Dibuja encima del directo: un punto rojo donde pulsar, recuadros, flechas para arrastrar, el texto que escribir junto a su campo, las teclas que pulsar. La instrucción de cada paso va de subtítulo debajo de la imagen (dentro de ella en pantalla completa), y al lado hay una conversación donde el asistente te habla y tú le contestas; un interruptor lo lee todo en voz alta. Baird pasa al paso siguiente solo: mira la imagen y lee su texto (el OCR que trae Windows, en este PC), así que al asistente solo se le llama cuando acaba un plan o pulsas **Ayuda**. Una marca puede nombrar el texto al que apunta (`"click": "Guardar"`): Baird lo encuentra, lo sigue si la página se desplaza y lo muestra en cuanto está en pantalla, de modo que se puede mandar un plan entero de una vez. El botón **Copilot** de la barra superior copia la dirección que se le pasa a cualquier chat, `http://127.0.0.1:5232/copilot`: ahí el asistente lee cómo se usa y empieza. Un asistente que solo puede abrir páginas lo maneja igual con direcciones (`/copilot/show?plan=…`, `/copilot/wait`, `/copilot/stop`). |
 | **Atajos globales** | Ctrl+Alt+C (captura) y Ctrl+Alt+X (últimos segundos) aunque Baird no tenga el foco; se cambian en Ajustes. Un pequeño ayudante los registra en Windows y termina con la app. |
-| **Asistentes** | 40 herramientas MCP. `screen_look` devuelve la imagen actual para que el asistente vea el otro ordenador; `copilot_show`, `copilot_wait`, `copilot_look` y `copilot_find` guían a la persona en directo; también clip, grabación, biblioteca, copia al portapapeles, `enhance_set`, `enhance_status`, `enhance_benchmark`, `media_enhance`… |
+| **Asistentes** | Herramientas MCP (lista vigente en `GET /api/agent/tools`). `screen_look` devuelve la imagen actual para que el asistente vea el otro ordenador; `copilot_show`, `copilot_wait`, `copilot_look` y `copilot_find` guían a la persona en directo; también clip, grabación, biblioteca, copia al portapapeles, `enhance_set`, `enhance_status`, `enhance_benchmark`, `media_enhance`… |
 
 Otras teclas: `M` sonido, `F` pantalla completa (o doble clic en la imagen). Mientras guía un copilot: `Espacio` (o `Intro`, `→`) paso hecho, `←` atrás, `H` ayuda.
 
@@ -106,12 +106,13 @@ La app lleva además procedimientos de la biblioteca de skills de la familia par
 | `GET /api/search?q=`, `GET /api/ocr/status`, `POST /api/ocr/reindex` | búsqueda por texto en las capturas |
 | `GET/POST /api/watch`, `PUT/DELETE /api/watch/{id}`, `POST /api/watch/{id}/check`, `GET /api/watch/events` | reglas de vigilancia |
 | `GET /api/hotkeys` | estado del ayudante de atajos globales |
-| `GET/PUT /api/settings`, `GET /api/devices` | ajustes |
+| `GET/PUT /api/settings`, `GET /api/devices` | ajustes (`enhance` es un objeto y una actualización parcial conserva las demás claves) |
+| `GET /api/input/status`, `POST /api/input/{role}/enabled`, `POST /api/input/{role}/restart` | Estado de las placas Bluetooth, activación o desactivación y reinicio por USB |
 | `GET /copilot` | lo que lee un asistente para guiar a la persona: cómo están las cosas y cómo se maneja el copilot, en texto plano |
 | `POST /copilot/show`, `/copilot/wait`, `/copilot/stop` | mostrar pasos (o solo decir algo), esperar a que la persona necesite al asistente, terminar la sesión; `show` y `wait` responden con los eventos y, cuando hacen falta ojos, `look_url` |
 | `GET /copilot/look.jpg`, `GET /copilot/text` | la pantalla en un JPEG pequeño (`?w=`, `?region=x,y,w,h`); cada texto que hay en ella con su sitio (`?q=` busca uno) |
 | `GET /copilot/state`, `WS /copilot/ws`, `POST /copilot/user` | lo que dibuja la página, enviado en cada cambio, y los botones de la persona (next, back, help, say, stop) |
-| `WS /api/live` | MP4 fragmentado en directo (`init` JSON, segmento de inicio, fragmentos; `reset` empieza un flujo nuevo) |
+| `WS /api/live` | MP4 fragmentado en directo (`init` JSON, segmento de inicio, fragmentos; `reset` empieza un flujo nuevo). Si la mejora está activa, el flujo muestra la imagen mejorada. Usa `?view=raw` para ver la original |
 
 Un perfil aislado del Hub arranca con una carpeta de medios vacía dentro de sus datos. La captura y los atajos globales vienen desactivados, y la vigilancia en segundo plano permanece parada en ese perfil.
 
@@ -121,7 +122,7 @@ Un perfil aislado del Hub arranca con una carpeta de medios vacía dentro de sus
 .venv\Scripts\python -m pytest
 ```
 
-`BAIRD_FAKE=1` sustituye la capturadora por una carta de ajuste de ffmpeg (la usan las pruebas y las demostraciones).
+`BAIRD_FAKE=1` sustituye la capturadora por una carta de ajuste de ffmpeg (la usan las pruebas y las demostraciones). `BAIRD_FAKE_SOURCE=<fichero de vídeo>` reproduce ese fichero en bucle como fuente de prueba.
 
 ## Estructura del proyecto
 
@@ -134,6 +135,10 @@ Un perfil aislado del Hub arranca con una carpeta de medios vacía dentro de sus
 | `docs/DEVICE.md` | Cómo funciona la captura |
 | `tests/` | Pruebas |
 | `data/` | Ajustes, miniaturas, registros y token de MCP |
+
+## Memoria central
+
+El bloque `x-knowledge` del manifiesto declara los tipos de escritura en la memoria central (ninguno) y los eventos que se pueden indexar (`baird.recording.published`).
 
 ## Licencia
 
