@@ -212,7 +212,7 @@ def status():
 
 
 def handle(packet):
-    global enabled, pending
+    global enabled, pending, faults, fault
     op = packet.get("op")
     if op == "status":
         return status()
@@ -234,6 +234,11 @@ def handle(packet):
         # Maintenance check of the recovery path.
         pending = "error"
         return {"fault": pending}
+    if op == "forget":
+        microcontroller.nvm[4:9] = b"\xff" * 5
+        faults = 0
+        fault = ""
+        return status()
     if not enabled:
         return {"error": "disabled"}
     peer = paired_peer()

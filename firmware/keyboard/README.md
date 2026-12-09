@@ -16,7 +16,7 @@ The board keeps itself reachable without replugging:
 - A report that the radio refuses is retried. A link that keeps refusing reports is disconnected so the receiving computer reconnects.
 - The board advertises again after every disconnection and restarts an advertisement nobody answers every two minutes. An unpaired peer loses the link after one minute.
 - The status also reports `firmware`, `uptime_s`, `links`, `drops`, `reset` (why the board and the program last started).
-- `{"op": "restart"}` restarts the program on request. Baird offers it as **Reiniciar placas** and as the `input_restart` tool. `{"op": "fault"}` ends the program with an error to exercise the recovery.
+- `{"op": "restart"}` restarts the program on request. Baird offers it as **Reiniciar placas** and as the `input_restart` tool. `{"op": "fault"}` ends the program with an error to exercise the recovery, and `{"op": "forget"}` clears the stored error and its count.
 
 The program leaves the board's hardware watchdog off. With CircuitPython 8.1.0 on this board, a watchdog reset while USB is connected leaves the USB port down until the board loses power.
 

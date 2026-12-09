@@ -294,9 +294,15 @@ def test_error_that_ends_the_program_is_kept_and_the_program_restarts():
     assert board.replies == [{"fault": "error"}] and board.reloads == 1
     again = Board(nvm=board.nvm)
     again.ask(1, op="status")
-    again.run(2)
+    again.ask(2, op="forget", protocol=MOUSE)
+    again.run(3)
     assert again.replies[0]["faults"] == 1 and again.replies[0]["fault"] == "RuntimeError: requested fault"
     assert bytes(again.nvm[:4]) != b"HID0"
+    assert (again.replies[1]["faults"], again.replies[1]["fault"]) == (0, "")
+    clean = Board(nvm=again.nvm)
+    clean.ask(1, op="status")
+    clean.run(2)
+    assert (clean.replies[0]["faults"], clean.replies[0]["fault"]) == (0, "")
 
 
 def test_unpaired_peer_does_not_keep_the_bonded_host_out():
