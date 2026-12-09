@@ -30,12 +30,20 @@ async function post(path, body) {
   return reply;
 }
 
+function health(status) {
+  if (!status?.firmware) return "";
+  const hours = status.uptime_s / 3600;
+  const running = hours >= 1 ? hours.toFixed(1).replace(".", ",") + " h" : Math.round(status.uptime_s / 60) + " min";
+  return " Firmware " + status.firmware + " · encendida hace " + running + " · cortes de Bluetooth: " + status.drops +
+    (status.fault ? " · último error: " + status.fault : "");
+}
+
 const check = mountInputControls(document.querySelector("#input-switches"), {
   onChange(role, status, error) {
     const ready = Boolean(status?.usb && status.enabled !== false && status.paired);
     const message = error || (!status?.usb ? "Conecta la placa por USB al PC de Baird." :
       status.enabled === false ? "Bluetooth desactivado." :
-      ready ? "Conectado al equipo de destino." : "Placa USB lista. Esperando conexión Bluetooth.");
+      ready ? "Conectado al equipo de destino." : "Placa USB lista. Esperando conexión Bluetooth.") + (error ? "" : health(status));
     if (role === "mouse") {
       mousePaired = ready;
       mouseState.textContent = message;
@@ -64,6 +72,19 @@ send.onclick = async () => {
     update();
     await check();
   }
+};
+const restart = document.querySelector("#restart-boards");
+const restartResult = document.querySelector("#restart-result");
+restart.onclick = async () => {
+  restart.disabled = true;
+  restartResult.textContent = "Reiniciando…";
+  const failures = [];
+  for (const [role, name] of [["mouse", "ratón"], ["keyboard", "teclado"]]) {
+    try { await post("/api/input/" + role + "/restart", {}); } catch (error) { failures.push(name + ": " + error.message); }
+  }
+  restartResult.textContent = failures.length ? failures.join(" ") : "Placas reiniciadas. El enlace Bluetooth vuelve en unos segundos.";
+  restart.disabled = false;
+  setTimeout(check, 4000);
 };
 text.addEventListener("input", update);
 refresh.onclick = check;

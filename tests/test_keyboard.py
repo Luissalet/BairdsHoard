@@ -6,13 +6,20 @@ import serial
 from serial.tools import list_ports
 
 from baird_hoard.errors import BairdError
-from baird_hoard.keyboard import BOARD, MOUSE_PROTOCOL, PROTOCOL, input_status, keyboard_request, mouse_request, set_input_enabled
+from baird_hoard import keyboard as link
+from baird_hoard.keyboard import (BOARD, MOUSE_PROTOCOL, PROTOCOL, input_status, keyboard_request, mouse_request,
+                                  restart_input, set_input_enabled)
 
 
 class Device:
-    def __init__(self, replies):
+    """A board that answers from a script. `echo` makes it return the request id, as firmware 2 does."""
+
+    def __init__(self, replies, echo=False):
         self.replies = iter(replies)
         self.requests = []
+        self.echo = echo
+        self.last_id = None
+        self.flushed = 0
 
     def __enter__(self):
         return self
@@ -20,11 +27,29 @@ class Device:
     def __exit__(self, *exc):
         pass
 
+    def reset_input_buffer(self):
+        self.flushed += 1
+
     def write(self, payload):
-        self.requests.append(json.loads(payload))
+        request = json.loads(payload)
+        self.last_id = request.pop("id")
+        self.requests.append(request)
 
     def read_until(self, terminator, size):
-        return json.dumps(next(self.replies)).encode() + terminator
+        reply = next(self.replies)
+        if reply is None:
+            return b""
+        if self.echo and "id" not in reply:
+            reply = {**reply, "id": self.last_id}
+        return json.dumps(reply).encode() + terminator
+
+
+@pytest.fixture(autouse=True)
+def fresh_link(monkeypatch):
+    """No memory of earlier boards, and no waiting for a link unless a test asks for it."""
+    monkeypatch.setattr(link, "_seen", {})
+    monkeypatch.setattr(link, "LINK_WAIT_S", 0)
+    monkeypatch.setattr(link, "sleep", lambda seconds: None)
 
 
 def connect(monkeypatch, replies):
@@ -66,7 +91,7 @@ def test_two_roles_share_usb_profile(monkeypatch):
     mouse = Device([{"protocol": MOUSE_PROTOCOL, "paired": True}, {"action": "click", "x": 32767, "y": 0}])
     devices = {"COM9": keyboard, "COM6": mouse}
     settling = []
-    monkeypatch.setattr("baird_hoard.keyboard.sleep", settling.append)
+    monkeypatch.setattr(link, "sleep", settling.append)
     ports = [SimpleNamespace(vid=BOARD[0], pid=BOARD[1], device=name) for name in devices]
     monkeypatch.setattr(list_ports, "comports", lambda: ports)
     monkeypatch.setattr(serial, "Serial", lambda device, *args, **kwargs: devices[device])
@@ -108,3 +133,99 @@ def test_combined_indicator_read_probes_each_board_once(monkeypatch):
         "mouse": {"usb": False, "paired": False},
     }
     assert device.requests == [{"op": "status"}]
+
+
+def test_answer_to_an_earlier_request_is_skipped(monkeypatch):
+    status = {"protocol": MOUSE_PROTOCOL, "paired": True, "ready": True, "firmware": 2}
+    device = connect(monkeypatch, [{"action": "move", "x": 1, "y": 1, "id": -1}, status,
+                                   {"action": "click", "x": 0, "y": 32767}])
+    device.echo = True
+    assert mouse_request("click", 0, 1) == {"action": "click", "x": 0, "y": 32767}
+    assert [request["op"] for request in device.requests] == ["status", "click"]
+    assert device.flushed == 2
+
+
+def test_write_waits_for_a_link_that_is_coming_back(monkeypatch):
+    monkeypatch.setattr(link, "LINK_WAIT_S", 5)
+    away = {"protocol": PROTOCOL, "paired": False, "ready": False, "enabled": True}
+    settling = {**away, "paired": True}
+    back = {**settling, "ready": True}
+    device = connect(monkeypatch, [away, away, settling, back, {"sent": 2}])
+    assert keyboard_request("ok") == {"sent": 2}
+    assert [request["op"] for request in device.requests] == ["status"] * 4 + ["text"]
+
+
+def test_write_gives_up_when_the_link_stays_away(monkeypatch):
+    clock = iter(range(100))
+    monkeypatch.setattr(link, "LINK_WAIT_S", 3)
+    monkeypatch.setattr(link, "monotonic", lambda: next(clock))
+    away = {"protocol": PROTOCOL, "paired": False, "enabled": True}
+    device = connect(monkeypatch, [away] * 10)
+    with pytest.raises(BairdError, match="Sin enlace Bluetooth"):
+        keyboard_request("ok")
+    assert all(request == {"op": "status"} for request in device.requests) and 2 <= len(device.requests) <= 4
+
+
+def test_silent_board_is_asked_again_before_a_read_reports_it(monkeypatch):
+    status = {"protocol": PROTOCOL, "paired": True}
+    device = connect(monkeypatch, [None, status])
+    assert input_status()["keyboard"] == {**status, "usb": True, "port": "COM99"}
+    device = connect(monkeypatch, [None, None])
+    assert input_status()["keyboard"] == {"error": "Una placa USB no responde."}
+    assert len(device.requests) == 2
+
+
+def test_write_waits_for_a_board_that_is_restarting(monkeypatch):
+    monkeypatch.setattr(link, "LINK_WAIT_S", 5)
+    status = {"protocol": MOUSE_PROTOCOL, "paired": True}
+    device = connect(monkeypatch, [None, None, status, {"action": "move", "x": 0, "y": 0}])
+    assert mouse_request("move", 0, 0)["action"] == "move"
+    assert [request["op"] for request in device.requests] == ["status"] * 3 + ["move"]
+
+
+def test_move_is_repeated_after_a_radio_error_and_click_is_not(monkeypatch):
+    monkeypatch.setattr(link, "LINK_WAIT_S", 5)
+    status = {"protocol": MOUSE_PROTOCOL, "paired": True}
+    device = connect(monkeypatch, [status, {"error": "interrupted"}, status, {"action": "move", "x": 0, "y": 0}])
+    assert mouse_request("move", 0, 0)["action"] == "move"
+    assert [request["op"] for request in device.requests] == ["status", "move", "status", "move"]
+    device = connect(monkeypatch, [status, {"error": "interrupted"}, status])
+    with pytest.raises(BairdError, match="sin confirmar"):
+        mouse_request("click", 0, 0)
+    assert [request["op"] for request in device.requests] == ["status", "click"]
+
+
+def test_state_changes_reach_the_log_once(monkeypatch, caplog):
+    caplog.set_level("INFO", logger="baird.input")
+    up = {"protocol": PROTOCOL, "paired": True, "connected": True, "firmware": 2, "drops": 0, "uptime_s": 10}
+    for status in (up, {**up, "uptime_s": 15}, {**up, "paired": False, "connected": False, "drops": 1, "uptime_s": 20}):
+        connect(monkeypatch, [status])
+        input_status()
+    keyboard = [record for record in caplog.records if record.getMessage().startswith("keyboard board")]
+    assert [record.levelname for record in keyboard] == ["INFO", "WARNING"]
+    assert '"drops": 1' in keyboard[1].getMessage() and '"uptime_s": 20' in keyboard[1].getMessage()
+
+
+def test_read_during_a_long_write_returns_the_last_state(monkeypatch):
+    status = {"protocol": PROTOCOL, "paired": True}
+    connect(monkeypatch, [status])
+    known = input_status()
+    assert link._lock.acquire(timeout=1)
+    try:
+        monkeypatch.setattr(link, "_lock", SimpleNamespace(acquire=lambda timeout: False, release=lambda: None))
+        assert input_status() == {role: {**state, "busy": True} for role, state in known.items()}
+        with pytest.raises(BairdError, match="usando"):
+            keyboard_request("a")
+    finally:
+        monkeypatch.undo()
+        link._lock.release()
+
+
+def test_restart_needs_firmware_that_knows_it(monkeypatch):
+    status = {"protocol": MOUSE_PROTOCOL, "paired": True}
+    device = connect(monkeypatch, [status, {"restarting": "reload"}])
+    assert restart_input("mouse") == {"restarting": "reload", "usb": True, "port": "COM99"}
+    assert device.requests[-1] == {"op": "restart", "protocol": MOUSE_PROTOCOL}
+    connect(monkeypatch, [status, {"error": "protocol"}])
+    with pytest.raises(BairdError, match="firmware"):
+        restart_input("mouse")

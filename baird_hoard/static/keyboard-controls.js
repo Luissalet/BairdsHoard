@@ -11,6 +11,7 @@ export function mountInputControls(container, { english = false, onChange = () =
   };
   const roles = ["mouse", "keyboard"];
   const controls = {};
+  const MISSES = 2;  // One unanswered read keeps the last known state on screen.
   async function post(url, body) {
     const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const data = await response.json();
@@ -47,7 +48,7 @@ export function mountInputControls(container, { english = false, onChange = () =
     button.setAttribute("aria-describedby", label.id);
     button.append(track, language[role], label);
     container.append(button);
-    const c = controls[role] = { button, label, status: null, version: 0, writing: false };
+    const c = controls[role] = { button, label, status: null, version: 0, writing: false, misses: 0 };
     button.onclick = async () => {
       if (c.writing || typeof c.status?.enabled !== "boolean") return;
       c.writing = true;
@@ -73,7 +74,10 @@ export function mountInputControls(container, { english = false, onChange = () =
         const c = controls[role];
         if (c.writing || c.version !== versions[i]) return;
         const status = states?.[role];
-        render(role, status?.error ? null : status, status?.error || error);
+        const failure = status?.error || error;
+        if (!failure) c.misses = 0;
+        else if (c.status && ++c.misses < MISSES) return;
+        render(role, failure ? null : status, failure);
       });
     };
     try {

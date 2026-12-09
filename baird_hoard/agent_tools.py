@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from .agent_sources import SourceArgs, SourceBoundArgs, SourceUndoArgs, call_on_source
 from .enhance import DEFAULT_ENHANCE, EFFECT_KEYS, OFF, demo_sample, effects_on, normalize_enhance
 from .errors import BairdError
-from .keyboard import input_status, keyboard_request, mouse_request
+from .keyboard import input_status, keyboard_request, mouse_request, restart_input
 from .mouse_routines import MousePoint, MouseRoutine, RoutineStart
 from .hoard_link.agentkit import Empty, Tool, ann
 from .hoard_link.agentkit import call_tool as _call_tool
@@ -31,7 +31,7 @@ snapshot_save and screen_look accept a region (a rectangle in pixels of the inpu
 watch_add makes a rule that watches a zone and alerts the person (through the Hub's notifications) when it changes, when a changing zone goes still (a long process ended) or when a text appears or disappears; watch_list / watch_events show rules and alerts. hotkeys_status reports the global shortcuts.
 enhance_set turns the GPU enhancement on and chooses the effects (denoise, upscale, sharpen, interpolate, hdr): the live view, clips and recordings then use the enhanced picture (screen_look and screenshots stay the original). enhance_status shows what it does now and what each effect costs per frame; enhance_benchmark measures that cost on a sample; media_enhance writes an enhanced copy of a saved video.
 Copilot mode guides the person live on that screen: copilot_show draws steps over the live picture (a red dot where to click, boxes, arrows, the text to type, the keys to press) with one short instruction each as a subtitle under it, and Baird moves from step to step by itself by watching the screen, so send the whole plan in one call and let it wait (wait_s); it answers when the plan is done or the person needs you, with the picture. Its message is you talking to the person in the conversation beside the picture, where they can write back (event say). Point at things by the text they show ("click": "Guardar") whenever they have one: no look needed and it follows scrolling. copilot_look is the cheap way to see the screen while guiding (nothing is saved), copilot_find says where a text is, copilot_wait waits for the person, copilot_stop ends the session. The person clicks and types during guidance.
-Use input_status to check both Bluetooth devices in one USB scan. It reports USB presence, enabled state and paired connection.
+Use input_status to check both Bluetooth devices in one USB scan. It reports USB presence, enabled state and paired connection, and each board's health: uptime, Bluetooth drops since it started and its latest error. A write waits a few seconds for a link that has just dropped. If a board stays without Bluetooth or stops answering, input_restart restarts it without touching the USB cable.
 For a requested mouse move or single click, use mouse_move or mouse_click with x and y in 0..1 on the destination desktop, excluding capture borders. Check pointer alignment with mouse_move first.
 During an active HDMI session, focus the field and call copilot_type_text with text and preview_region around the draft (full HDMI coordinates). Inspect the returned image. If the image is missing or the draft has not appeared yet, look again without retyping. The local /keyboard.html panel also supports typing. Each device has its own switch
 in Baird. An inactive device leaves visual copilot guidance available. GET /copilot describes both modes.
@@ -53,6 +53,10 @@ class RegionArg(BaseModel):
     w: float = Field(..., gt=0, description="Width.")
     h: float = Field(..., gt=0, description="Height.")
     unit: Literal["px", "fraction"] = Field("px", description="px = pixels of the input picture (capture_status gives its size); fraction = 0..1 of the width/height.")
+
+
+class InputRole(BaseModel):
+    role: Literal["mouse", "keyboard"] = Field(description="The board to restart.")
 
 
 class CopilotTypeArgs(BaseModel):
@@ -489,6 +493,8 @@ TOOLS: list[Tool] = [
          CopilotTypeArgs, ann(idempotent=False), _copilot_type_text, timeout_s=90, capped=False),
     Tool("input_status", _d("Check both Bluetooth input boards in one USB scan."), Empty, ann(read_only=True),
          lambda s, a: input_status()),
+    Tool("input_restart", _d("Restart one Bluetooth input board. Its link to the destination computer returns within a few seconds. Check input_status afterwards."),
+         InputRole, ann(idempotent=True), lambda s, a: restart_input(a.role)),
     Tool("keyboard_status", _d("Check the attached USB keyboard bridge and its Bluetooth connection."),
          Empty, ann(read_only=True), lambda s, a: keyboard_request()),
     Tool("mouse_status", _d("Check the USB mouse bridge and its Bluetooth connection."), Empty, ann(read_only=True),

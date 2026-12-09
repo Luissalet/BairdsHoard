@@ -5,7 +5,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StrictBool
 
 from ..errors import BairdError
-from ..keyboard import input_status, keyboard_request, set_input_enabled
+from ..keyboard import input_status, keyboard_request, restart_input, set_input_enabled
 from .ui import _same_origin_settings_client
 
 router = APIRouter()
@@ -29,6 +29,13 @@ def input_enabled(role: Literal["keyboard", "mouse"], body: InputChoice, request
     if not _same_origin_settings_client(request):
         raise BairdError("invalid", "Abre los controles en el PC de Baird.", status=403)
     return set_input_enabled(role, body.enabled)
+
+
+@router.post("/api/input/{role}/restart")
+def input_restart(role: Literal["keyboard", "mouse"], request: Request):
+    if not _same_origin_settings_client(request):
+        raise BairdError("invalid", "Abre los controles en el PC de Baird.", status=403)
+    return restart_input(role)
 
 
 @router.post("/api/keyboard/text")
