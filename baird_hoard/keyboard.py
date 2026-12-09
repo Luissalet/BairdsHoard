@@ -116,9 +116,9 @@ def _note(states):
     for role, state in states.items():
         before = _seen.get(role, {})
         watched = {key: state[key] for key in _WATCHED if key in state}
-        if watched != {key: before[key] for key in _WATCHED if key in before}:
+        if role not in _seen or watched != {key: before[key] for key in _WATCHED if key in before}:
             worse = "error" in state or not state.get("usb") or any(
-                state.get(key, 0) > before.get(key, 0) for key in ("drops", "faults"))
+                key in before and state.get(key, 0) > before[key] for key in ("drops", "faults"))
             log.log(logging.WARNING if worse else logging.INFO, "%s board: %s", role,
                     json.dumps({**watched, "uptime_s": state.get("uptime_s")}, ensure_ascii=False))
         _seen[role] = state

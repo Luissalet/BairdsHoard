@@ -73,17 +73,14 @@ def remember(error, ended=False):
             pass
 
 
-# A program that stops answering is restarted by the hardware timer.
+# This program never starts the hardware timer: on this board its reset leaves the USB port
+# down until the power is cut. A timer that is already running cannot be stopped, so it is fed.
 dog = None
 try:
-    limit = int(os.getenv("BAIRD_WATCHDOG_S", 20))
-    if limit > 0:
-        from watchdog import WatchDogMode
+    from watchdog import WatchDogMode
 
+    if microcontroller.watchdog.mode == WatchDogMode.RESET:
         dog = microcontroller.watchdog
-        if dog.mode != WatchDogMode.RESET:  # It keeps running across program restarts.
-            dog.timeout = limit
-            dog.mode = WatchDogMode.RESET
         dog.feed()
 except Exception as error:
     dog = None
@@ -231,15 +228,12 @@ def handle(packet):
         care(ms())
         return status()
     if op == "restart":
-        pending = "reset" if packet.get("mode") == "reset" else "reload"
+        pending = "reload"
         return {"restarting": pending}
     if op == "fault":
-        # Maintenance check of the two recovery paths.
-        kind = packet.get("kind")
-        if kind not in ("error", "hang") or (kind == "hang" and dog is None):
-            return {"error": "invalid"}
-        pending = kind
-        return {"fault": kind}
+        # Maintenance check of the recovery path.
+        pending = "error"
+        return {"fault": pending}
     if not enabled:
         return {"error": "disabled"}
     peer = paired_peer()
@@ -304,13 +298,8 @@ def act():
     time.sleep(0.1)  # The reply leaves first.
     if kind == "reload":
         supervisor.reload()
-    elif kind == "reset":
-        microcontroller.reset()
-    elif kind == "error":
-        raise RuntimeError("requested fault")
     else:
-        while True:  # Only the hardware timer ends this.
-            pass
+        raise RuntimeError("requested fault")
 
 
 def serve():
@@ -365,5 +354,3 @@ except Exception as error:
     # Nothing leaves the board deaf: note what happened and start again.
     remember(error, True)
     supervisor.reload()
-    time.sleep(2)
-    microcontroller.reset()

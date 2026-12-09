@@ -49,10 +49,9 @@ class Dog:
 
 
 class Board:
-    def __init__(self, role="mouse", nvm=None, watchdog_s=None):
+    def __init__(self, role="mouse", nvm=None):
         self.role, self.clock, self.until = role, 0.0, 0.0
         self.nvm = nvm if nvm is not None else bytearray(b"\xff" * 256)
-        self.watchdog_s = watchdog_s
         self.links, self.events, self.replies, self.reports = [], [], [], []
         self.advertising, self.advertised, self.advertise_errors, self.send_errors = False, [], 0, 0
         self.incoming, self.usb, self.feeds, self.typed = bytearray(), True, 0, []
@@ -104,8 +103,7 @@ class Board:
 
     # --- the simulated machine ---
     def _getenv(self, key, default=None):
-        value = {"BAIRD_HID_ROLE": self.role, "BAIRD_WATCHDOG_S": self.watchdog_s}.get(key)
-        return default if value is None else value
+        return self.role if key == "BAIRD_HID_ROLE" else default
 
     def _sleep(self, seconds):
         self.clock += seconds * 1000
@@ -291,7 +289,7 @@ def test_link_that_keeps_refusing_reports_is_dropped_and_the_board_stays_alive()
 
 def test_error_that_ends_the_program_is_kept_and_the_program_restarts():
     board = Board()
-    board.ask(1, op="fault", protocol=MOUSE, kind="error")
+    board.ask(1, op="fault", protocol=MOUSE)
     assert board.run(5) == "restarted"
     assert board.replies == [{"fault": "error"}] and board.reloads == 1
     again = Board(nvm=board.nvm)
@@ -351,34 +349,26 @@ def test_typing_reports_how_far_it_got_when_the_radio_fails():
     assert board.replies[1]["connected"] is False
 
 
-def test_watchdog_is_armed_once_and_fed_while_typing():
+def test_hardware_timer_is_never_started_and_a_running_one_is_fed():
     board = Board("keyboard")
-    board.link(1)
-    board.ask(3, op="text", protocol=KEYBOARD, text="abcdefgh")
-    board.run(4)
-    assert (board.dog.mode, board.dog.timeout) == ("RESET", 20)
-    assert board.feeds > 8
+    board.ask(1, op="status")
+    board.run(2)
+    assert board.dog.mode is None and board.feeds == 0 and board.replies[0]["watchdog"] is False
 
-    armed = Board(watchdog_s=0)
-    armed.ask(1, op="fault", protocol=MOUSE, kind="hang")
-    armed.ask(2, op="status")
-    armed.run(3)
-    assert armed.dog.mode is None and armed.replies[0] == {"error": "invalid"} and armed.replies[1]["watchdog"] is False
-
-    running = Board()
+    running = Board("keyboard")
     running.dog.timeout, running.dog.mode = 20, "RESET"
-    running.ask(1, op="status")
-    running.run(2)
-    assert running.replies[0]["watchdog"] is True and running.feeds > 0
+    running.link(1)
+    running.ask(3, op="text", protocol=KEYBOARD, text="abcdefgh")
+    running.ask(3.5, op="status")
+    running.run(4)
+    assert running.replies[1]["watchdog"] is True and running.feeds > 500
 
 
 def test_restart_on_request():
     board = Board()
     board.ask(1, op="restart", protocol=MOUSE)
     assert board.run(3) == "restarted" and board.replies == [{"restarting": "reload"}] and board.reloads == 1
-    board = Board()
-    board.ask(1, op="restart", protocol=MOUSE, mode="reset")
-    assert board.run(3) == "restarted" and board.resets == 1
+    assert board.resets == 0
     board = Board()
     board.ask(1, op="restart", protocol=KEYBOARD)
     assert board.run(3) == "running" and board.replies == [{"error": "protocol"}]
