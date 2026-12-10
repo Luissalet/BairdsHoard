@@ -16,7 +16,7 @@ The board keeps itself reachable without replugging:
 - A report that the radio refuses is retried. A link that keeps refusing reports is disconnected so the receiving computer reconnects.
 - The board advertises again after every disconnection and restarts an advertisement nobody answers every two minutes. An unpaired peer loses the link after one minute.
 - The status also reports `firmware`, `uptime_s`, `links`, `drops`, `reset` (why the board and the program last started).
-- A board whose USB port is down restarts itself after 1, 2, 5, 15 and then every 60 minutes, and reports the count as `usb_resets`. This brings the port back when the host restarted while the board kept its power.
+- With CircuitPython 8.1.0 a running board does not answer when the host enumerates its USB port again, which happens when the host restarts while the board keeps its power. A board whose USB port is down restarts itself after 20 seconds, then after 1, 5, 15 and every 60 minutes, and reports the count as `usb_resets`.
 - `{"op": "restart"}` restarts the program on request, and `"mode": "reset"` restarts the whole board. Baird offers it as **Reconectar** and as the `input_restart` tool. `{"op": "fault"}` ends the program with an error to exercise the recovery, and `{"op": "forget"}` clears the stored error and its count.
 
 The program leaves the board's hardware watchdog off. With CircuitPython 8.1.0 on this board, a watchdog reset while USB is connected leaves the USB port down until the board loses power.

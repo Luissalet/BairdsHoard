@@ -224,9 +224,9 @@ def test_read_during_a_long_write_returns_the_last_state(monkeypatch):
 
 def test_restart_needs_firmware_that_knows_it(monkeypatch):
     status = {"protocol": MOUSE_PROTOCOL, "paired": True}
-    device = connect(monkeypatch, [status, {"restarting": "reload"}])
-    assert restart_input("mouse") == {"restarting": "reload", "usb": True, "port": "COM99"}
-    assert device.requests[-1] == {"op": "restart", "protocol": MOUSE_PROTOCOL}
+    device = connect(monkeypatch, [status, {"restarting": "reset"}])
+    assert restart_input("mouse") == {"restarting": "reset", "usb": True, "port": "COM99"}
+    assert device.requests[-1] == {"op": "restart", "mode": "reset", "protocol": MOUSE_PROTOCOL}
     connect(monkeypatch, [status, {"error": "protocol"}])
     with pytest.raises(BairdError, match="firmware"):
         restart_input("mouse")

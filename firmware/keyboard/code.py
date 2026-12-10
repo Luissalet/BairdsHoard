@@ -30,7 +30,7 @@ READVERTISE_MS = 120000  # An advertisement nobody answers is started again.
 PAIRING_MS = 60000  # An unpaired peer may hold the link this long.
 SETTLE_MS = 1500  # The host reads the services again after every reconnection.
 SEND_ATTEMPTS = 3
-USB_WAITS = (60, 120, 300, 900, 3600)  # Seconds without USB before each restart of the board.
+USB_WAITS = (20, 60, 300, 900, 3600)  # Seconds without USB before each restart of the board.
 
 
 def ms():
@@ -93,8 +93,9 @@ def feed():
         dog.feed()
 
 
-# USB is the only way back to the host. Its port can stay down after the host restarts while
-# the board keeps its power, so a board without USB restarts itself, waiting longer each time.
+# USB is the only way back to the host, and a running board does not answer when the host
+# enumerates it again (after the host restarts, for example). A board without USB therefore
+# restarts itself, waiting longer each time.
 usb_tries = 0
 usb_resets = 0
 try:

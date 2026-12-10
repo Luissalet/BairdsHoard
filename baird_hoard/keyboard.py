@@ -58,8 +58,8 @@ def set_input_enabled(role, enabled):
 
 
 def restart_input(role):
-    """Restart the board's program. Its Bluetooth link drops and returns within a few seconds."""
-    return _request(ROLES[role], {"op": "restart"})
+    """Restart the whole board. Its USB port and its Bluetooth link return within a few seconds."""
+    return _request(ROLES[role], {"op": "restart", "mode": "reset"})
 
 
 def mouse_request(action=None, x=None, y=None, *, dispatch_guard=nullcontext):

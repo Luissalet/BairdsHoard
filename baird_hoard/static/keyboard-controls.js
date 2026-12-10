@@ -72,8 +72,9 @@ export function mountInputControls(container, { english = false, onChange = () =
     };
   }
   let reading = false;
+  let settling = 0;  // While restarted boards come back, the switches keep what they showed.
   async function refresh() {
-    if (reading || document.hidden) return;
+    if (reading || document.hidden || Date.now() < settling) return;
     reading = true;
     const versions = roles.map(role => controls[role].version);
     const apply = (states, error = "") => {
@@ -114,8 +115,12 @@ export function mountInputControls(container, { english = false, onChange = () =
       try { await post("/api/input/" + role + "/restart", {}); } catch (error) { failures.push(language[role] + ": " + error.message); }
     }
     outcome.textContent = failures.length ? failures.join(" ") : language.reconnected;
-    reconnect.disabled = false;
-    window.setTimeout(() => { refresh(); if (!failures.length) outcome.textContent = ""; }, 5000);
+    if (failures.length < roles.length) settling = Date.now() + 8000;
+    window.setTimeout(() => {
+      reconnect.disabled = false;
+      if (!failures.length) outcome.textContent = "";
+      refresh();
+    }, failures.length < roles.length ? 8100 : 0);
   };
   document.addEventListener("visibilitychange", refresh);
   window.setInterval(refresh, 5000);

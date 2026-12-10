@@ -399,18 +399,18 @@ def test_restart_on_request():
 def test_board_without_usb_restarts_itself_and_waits_longer_each_time():
     board = Board("keyboard")
     board.mounted = False
-    assert board.run(59) == "running" and board.resets == 0 and not board.advertised
+    assert board.run(19) == "running" and board.resets == 0 and not board.advertised
     board = Board("keyboard")
     board.mounted = False
-    assert board.run(62) == "restarted" and board.resets == 1
+    assert board.run(22) == "restarted" and board.resets == 1
     assert bytes(board.nvm[112:115]) == b"U\x01\x01"
 
     second = Board("keyboard", nvm=board.nvm)
     second.mounted = False
-    assert second.run(119) == "running"
+    assert second.run(59) == "running"
     second = Board("keyboard", nvm=board.nvm)
     second.mounted = False
-    assert second.run(122) == "restarted" and bytes(second.nvm[112:115]) == b"U\x02\x02"
+    assert second.run(62) == "restarted" and bytes(second.nvm[112:115]) == b"U\x02\x02"
 
 
 def test_usb_lost_while_running_restarts_the_board_and_a_working_port_clears_the_count():
@@ -427,9 +427,9 @@ def test_usb_lost_while_running_restarts_the_board_and_a_working_port_clears_the
     assert bytes(board.nvm[112:115]) == b"U\x00\x02"
 
     board = board_losing_usb_at_30s(0)
-    assert board.run(89) == "running" and board.resets == 0
+    assert board.run(49) == "running" and board.resets == 0
     board = board_losing_usb_at_30s(0)
-    assert board.run(92) == "restarted" and board.resets == 1 and bytes(board.nvm[112:115]) == b"U\x01\x03"
+    assert board.run(52) == "restarted" and board.resets == 1 and bytes(board.nvm[112:115]) == b"U\x01\x03"
 
 
 def test_long_outage_keeps_restarting_hourly_without_wearing_the_memory():
