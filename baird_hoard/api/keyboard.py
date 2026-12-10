@@ -5,7 +5,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StrictBool
 
 from ..errors import BairdError
-from ..keyboard import input_status, keyboard_request, restart_input, restart_inputs, set_input_enabled
+from ..keyboard import input_status, keyboard_keys, keyboard_request, restart_input, restart_inputs, set_input_enabled
 from .ui import _same_origin_settings_client
 
 router = APIRouter()
@@ -13,6 +13,11 @@ router = APIRouter()
 
 class KeyboardText(BaseModel):
     text: str = Field(min_length=1, max_length=240)
+
+
+class KeyboardKeys(BaseModel):
+    keys: str = Field(min_length=1, max_length=400)
+    times: int = Field(1, ge=1, le=40)
 
 
 class InputChoice(BaseModel):
@@ -52,3 +57,10 @@ def send_keyboard_text(request: Request, body: KeyboardText):
     if not _same_origin_settings_client(request):
         raise BairdError("invalid", "Abre el teclado en el PC de Baird.", status=403)
     return keyboard_request(body.text)
+
+
+@router.post("/api/keyboard/keys")
+def send_keyboard_keys(request: Request, body: KeyboardKeys):
+    if not _same_origin_settings_client(request):
+        raise BairdError("invalid", "Abre el teclado en el PC de Baird.", status=403)
+    return keyboard_keys(body.keys, body.times)

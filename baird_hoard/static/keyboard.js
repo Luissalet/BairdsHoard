@@ -3,6 +3,8 @@ import { mountMouseRoutines } from "/mouse-routines.js";
 
 const text = document.querySelector("#text");
 const send = document.querySelector("#send");
+const keys = document.querySelector("#keys");
+const sendKeys = document.querySelector("#send-keys");
 const refresh = document.querySelector("#refresh");
 const state = document.querySelector("#state");
 const result = document.querySelector("#result");
@@ -18,6 +20,7 @@ const click = document.querySelector("#click");
 
 function update() {
   send.disabled = !paired || !text.value || refresh.disabled;
+  sendKeys.disabled = !paired || !keys.value.trim() || refresh.disabled;
   const validPoint = [mouseX, mouseY].every(input => Number.isFinite(input.valueAsNumber) && input.validity.valid);
   move.disabled = click.disabled = !mousePaired || !validPoint || refresh.disabled;
   document.querySelector("#add-point").disabled = !validPoint;
@@ -76,6 +79,25 @@ send.onclick = async () => {
     await check();
   }
 };
+sendKeys.onclick = async () => {
+  refresh.disabled = true;
+  keys.readOnly = true;
+  update();
+  result.textContent = "Enviando…";
+  try {
+    const reply = await post("/api/keyboard/keys", { keys: keys.value });
+    result.textContent = "Atajos pulsados: " + reply.keys.join(" ") + ".";
+  } catch (error) {
+    result.textContent = error.message;
+  } finally {
+    keys.readOnly = false;
+    refresh.disabled = false;
+    update();
+    await check();
+  }
+};
+keys.addEventListener("input", update);
+keys.addEventListener("keydown", event => { if (event.key === "Enter" && !sendKeys.disabled) sendKeys.click(); });
 text.addEventListener("input", update);
 refresh.onclick = check;
 for (const input of [mouseX, mouseY]) input.addEventListener("input", update);

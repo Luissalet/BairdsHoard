@@ -8,7 +8,7 @@ import supervisor
 import time
 import usb_cdc
 
-FIRMWARE = 4
+FIRMWARE = 5
 # Files copied to the volume take effect on the next restart, never in the middle of a session.
 supervisor.runtime.autoreload = False
 # An error that escapes everything below restarts the program instead of ending it.
@@ -205,6 +205,7 @@ if MOUSE:
     pointer = Steady(hid.devices[0])
 else:
     from adafruit_hid.keyboard import Keyboard
+    from adafruit_hid.keycode import Keycode
     from keyboard_layout_win_es import KeyboardLayout
 
     hid = HIDService(hid_descriptor=DEFAULT_HID_DESCRIPTOR.split(b"\xc0", 1)[0] + b"\xc0")
@@ -331,6 +332,8 @@ def handle(packet):
         if not peer.connected:
             return {"error": "interrupted"}
         return {"action": op, "x": x, "y": y}
+    if op == "keys":
+        return press(packet, peer)
     if op != "text":
         return {"error": "protocol"}
     text = packet.get("text")
@@ -362,6 +365,58 @@ def handle(packet):
                 keyboard.release_all()
         except Exception as error:
             remember(error)
+
+
+def press(packet, peer):
+    """Press key combinations one after another: each is held together for a moment, then released."""
+    combos = packet.get("combos")
+    hold, gap = packet.get("hold_ms", 40), packet.get("gap_ms", 60)
+    if type(combos) is not list or not 1 <= len(combos) <= 40 or not all(
+            type(v) is int and 10 <= v <= 2000 for v in (hold, gap)):
+        return {"error": "invalid", "pressed": 0}
+    plan = []
+    for combo in combos:
+        if type(combo) is not list or not 1 <= len(combo) <= 8:
+            return {"error": "invalid", "pressed": 0}
+        codes = []
+        for name in combo:
+            if not isinstance(name, str) or not name:
+                return {"error": "invalid", "pressed": 0}
+            if len(name) == 1:
+                # A character is the key that types it in this layout, with its own Shift or AltGr.
+                try:
+                    found = layout.keycodes(name)
+                except (ValueError, IndexError):
+                    return {"error": "character", "pressed": 0}
+            else:
+                found = (getattr(Keycode, name, None),)
+                if name.startswith("_") or type(found[0]) is not int:
+                    return {"error": "key", "pressed": 0}
+            for code in found:
+                if code not in codes:
+                    codes.append(code)
+        if sum(1 for code in codes if code < 0xE0) > 6:  # A report carries six keys besides the modifiers.
+            return {"error": "invalid", "pressed": 0}
+        plan.append(codes)
+    pressed = 0
+    try:
+        for codes in plan:
+            feed()
+            if not peer.connected or not port.connected:
+                return {"error": "interrupted", "pressed": pressed}
+            if pressed:
+                time.sleep(gap / 1000)
+            try:
+                keyboard.press(*codes)
+                time.sleep(hold / 1000)
+            finally:
+                if peer.connected:
+                    keyboard.release_all()
+            pressed += 1
+        return {"pressed": pressed}
+    except Exception as error:
+        remember(error)
+        return {"error": "interrupted", "pressed": pressed}
 
 
 def act():

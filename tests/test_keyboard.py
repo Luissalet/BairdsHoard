@@ -360,3 +360,58 @@ def test_blocked_port_is_charged_to_the_board_that_last_answered_there(monkeypat
         assert states["keyboard"] == {"usb": False, "paired": False}
     finally:
         release.set()
+
+
+@pytest.mark.parametrize("keys, combos", [
+    ("ctrl+enter", [["CONTROL", "ENTER"]]),
+    ("Ctrl+K Ctrl+S", [["CONTROL", "k"], ["CONTROL", "s"]]),
+    ("ctrl+shift+P, alt+tab", [["CONTROL", "SHIFT", "p"], ["ALT", "TAB"]]),
+    ("ctrl++", [["CONTROL", "+"]]), ("+", [["+"]]), ("ctrl+plus", [["CONTROL", "+"]]),
+    ("win", [["GUI"]]), ("f5", [["F5"]]), ("ctrl+/", [["CONTROL", "/"]]), ("supr", [["DELETE"]]),
+    ("altgr+2", [["RIGHT_ALT", "2"]]), ("ctrl+ctrl+s", [["CONTROL", "s"]]),
+])
+def test_shortcuts_are_read_the_way_people_write_them(keys, combos):
+    assert link.parse_keys(keys) == combos
+
+
+@pytest.mark.parametrize("keys", ["", "  ", "ctrl+", "ctrl+nope", "+".join("abcdefghi"), None, " ".join(["a"] * 41)])
+def test_unreadable_shortcuts_never_reach_the_board(monkeypatch, keys):
+    connect(monkeypatch, [])
+    with pytest.raises(BairdError) as failure:
+        link.keyboard_keys(keys)
+    assert failure.value.code == "invalid"
+
+
+def keyboard_board(monkeypatch, replies, firmware=5):
+    status = {"protocol": PROTOCOL, "paired": True, "enabled": True, "firmware": firmware}
+    port = SimpleNamespace(vid=BOARD[0], pid=BOARD[1], device="COM99")
+    device = Device([status] + replies, echo=True)
+    monkeypatch.setattr(list_ports, "comports", lambda: [port])
+    monkeypatch.setattr(serial, "Serial", lambda *args, **kwargs: device)
+    return device
+
+
+def test_shortcut_is_sent_once_with_its_repetitions(monkeypatch):
+    device = keyboard_board(monkeypatch, [{"pressed": 3}])
+    assert link.keyboard_keys("down", times=3) == {"pressed": 3, "keys": ["DOWN_ARROW"], "times": 3}
+    assert device.requests[-1] == {"op": "keys", "combos": [["DOWN_ARROW"]] * 3, "protocol": PROTOCOL}
+    with pytest.raises(BairdError):
+        link.keyboard_keys("down", times=41)
+
+
+def test_shortcut_needs_a_board_program_that_presses_keys(monkeypatch):
+    device = keyboard_board(monkeypatch, [], firmware=4)
+    with pytest.raises(BairdError) as failure:
+        link.keyboard_keys("ctrl+enter")
+    assert failure.value.code == "unavailable" and "firmware" in failure.value.message
+    assert [request["op"] for request in device.requests] == ["status"]
+
+
+@pytest.mark.parametrize("reply, code", [({"error": "key", "pressed": 0}, "invalid"), ({"error": "interrupted", "pressed": 1}, "failed"),
+                                         ({"pressed": 1}, "failed")])
+def test_shortcut_that_the_board_does_not_confirm_is_never_repeated(monkeypatch, reply, code):
+    device = keyboard_board(monkeypatch, [reply])
+    with pytest.raises(BairdError) as failure:
+        link.keyboard_keys("ctrl+k ctrl+s")
+    assert failure.value.code == code
+    assert [request["op"] for request in device.requests] == ["status", "keys"]

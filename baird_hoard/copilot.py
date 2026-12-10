@@ -1267,6 +1267,7 @@ Use mouse_move then mouse_click with x,y in 0..1 across the destination desktop,
 pointer in the HDMI image before clicking. HTTP: POST {base}/api/ui/call with name and arguments for the mouse.
 In an active HDMI session, focus the field, call copilot_type_text via MCP with {{"text":"..."}} and check the draft.
 It types one line (240 characters, Spanish layout). The local panel is at {base}/keyboard.html. Step marks only draw.
+Shortcuts and non-text keys: copilot_press_keys {{"keys":"ctrl+enter"}}; "ctrl+k ctrl+s" in order; "times" repeats.
 Reuse one client. Pass preview_region={{"x":...,"y":...,"w":...,"h":...,"unit":"px"}} around the field in full HDMI
 coordinates to see the draft in the same response. If unclear, look again without retyping. Recheck boards on failure.
 

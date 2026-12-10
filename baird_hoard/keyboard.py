@@ -118,6 +118,61 @@ def keyboard_request(text=None, *, dispatch_guard=nullcontext):
     return _request(PROTOCOL, packet, dispatch_guard)
 
 
+KEYS_FIRMWARE = 5  # The first board program that presses key combinations.
+MAX_COMBOS = 40
+_MODIFIERS = {"ctrl": "CONTROL", "control": "CONTROL", "shift": "SHIFT", "mayus": "SHIFT", "alt": "ALT",
+              "altgr": "RIGHT_ALT", "win": "GUI", "windows": "GUI", "gui": "GUI", "cmd": "GUI", "meta": "GUI",
+              "super": "GUI", "rctrl": "RIGHT_CONTROL", "rshift": "RIGHT_SHIFT"}
+_KEYS = {"enter": "ENTER", "return": "ENTER", "intro": "ENTER", "esc": "ESCAPE", "escape": "ESCAPE", "tab": "TAB",
+         "space": "SPACE", "espacio": "SPACE", "backspace": "BACKSPACE", "retroceso": "BACKSPACE", "delete": "DELETE",
+         "del": "DELETE", "supr": "DELETE", "insert": "INSERT", "ins": "INSERT", "home": "HOME", "inicio": "HOME",
+         "end": "END", "fin": "END", "pageup": "PAGE_UP", "pgup": "PAGE_UP", "repag": "PAGE_UP",
+         "pagedown": "PAGE_DOWN", "pgdn": "PAGE_DOWN", "avpag": "PAGE_DOWN", "up": "UP_ARROW", "arriba": "UP_ARROW",
+         "down": "DOWN_ARROW", "abajo": "DOWN_ARROW", "left": "LEFT_ARROW", "izquierda": "LEFT_ARROW",
+         "right": "RIGHT_ARROW", "derecha": "RIGHT_ARROW", "capslock": "CAPS_LOCK", "bloqmayus": "CAPS_LOCK",
+         "printscreen": "PRINT_SCREEN", "prtsc": "PRINT_SCREEN", "imprpant": "PRINT_SCREEN", "menu": "APPLICATION",
+         "apps": "APPLICATION", "pause": "PAUSE", "scrolllock": "SCROLL_LOCK", "numlock": "KEYPAD_NUMLOCK",
+         "plus": "+", "mas": "+", "minus": "-", "menos": "-", "comma": ",", "coma": ",", "period": ".", "punto": ".",
+         **{f"f{number}": f"F{number}" for number in range(1, 25)}}
+
+
+def parse_keys(keys):
+    """Turn "ctrl+k ctrl+s" into the combinations the board presses, each as the names its program knows."""
+    if not isinstance(keys, str) or not keys.strip() or len(keys) > 400:
+        raise BairdError("invalid", "Escribe un atajo como ctrl+enter, o varios separados por espacios: ctrl+k ctrl+s.")
+    combos = []
+    for written in re.split(r"[\s,]+", keys.strip()):
+        names, wanted = [], True
+        for token in re.findall(r"[^+]+|\+", written):
+            if not wanted:
+                wanted = True  # The plus sign between two keys.
+                continue
+            wanted = False  # Where a key is expected, a plus sign is the plus key: "ctrl++".
+            low = token.lower()
+            name = _MODIFIERS.get(low) or _KEYS.get(low) or (low if len(token) == 1 and token.isprintable() else None)
+            if name is None:
+                raise BairdError("invalid", f"No conozco la tecla «{token}». Usa nombres como ctrl, shift, alt, win, "
+                                            "enter, esc, tab, space, supr, inicio, fin, up, down, left, right, f1-f12 "
+                                            "o un carácter.")
+            if name not in names:
+                names.append(name)
+        if wanted or not 1 <= len(names) <= 8:
+            raise BairdError("invalid", f"«{written}» no es un atajo: une entre una y ocho teclas con +, como ctrl+shift+p.")
+        combos.append(names)
+    if not 1 <= len(combos) <= MAX_COMBOS:
+        raise BairdError("invalid", f"Envía entre 1 y {MAX_COMBOS} atajos por llamada.")
+    return combos
+
+
+def keyboard_keys(keys, times=1, *, dispatch_guard=nullcontext):
+    """Press key combinations on the destination computer: "ctrl+enter", or a sequence like "ctrl+k ctrl+s"."""
+    combos = parse_keys(keys)
+    if not isinstance(times, int) or isinstance(times, bool) or not 1 <= times <= MAX_COMBOS or len(combos) * times > MAX_COMBOS:
+        raise BairdError("invalid", f"Entre atajos y repeticiones, como mucho {MAX_COMBOS} pulsaciones por llamada.")
+    reply = _request(PROTOCOL, {"op": "keys", "combos": combos * times}, dispatch_guard)
+    return {**reply, "keys": ["+".join(combo) for combo in combos], "times": times}
+
+
 def input_status():
     return _request(None, None)
 
@@ -460,8 +515,20 @@ def _serve(protocol, packet, found, silent, dispatch_guard, deadline, states):
                                          "empareja el dispositivo.")
         sleep(0.25)  # Nothing has been sent yet: a link that just dropped gets time to return.
         status = _exchange(port, {"op": "status"})
+    if packet["op"] == "keys" and status.get("firmware", 0) < KEYS_FIRMWARE:
+        raise BairdError("unavailable", "Actualiza el firmware de la placa del teclado para enviar atajos.")
     port.timeout = 45
     reply = _exchange(port, {**packet, "protocol": protocol}, dispatch_guard)
+    if packet["op"] == "keys":
+        if reply.get("pressed") == len(packet["combos"]) and "error" not in reply:
+            return reply
+        if reply.get("error") in ("key", "character"):
+            raise BairdError("invalid", "La placa no conoce una de las teclas, o ese carácter no tiene tecla en español "
+                                        "de España.")
+        if reply.get("error") == "invalid":
+            raise BairdError("invalid", "Atajo no válido: como mucho seis teclas además de los modificadores.")
+        raise BairdError("failed", "Atajo interrumpido. Comprueba la pantalla antes de repetir.",
+                         pressed=reply.get("pressed", 0))
     if protocol == MOUSE_PROTOCOL:
         if reply == {"action": packet["op"], "x": packet["x"], "y": packet["y"]}:
             return reply

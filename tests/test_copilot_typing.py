@@ -114,3 +114,31 @@ def test_invalid_preview_rejected_before_typing(service, monkeypatch):
     with pytest.raises(BairdError, match="outside"):
         agent_tools.call_tool(service, "copilot_type_text", {"text": "Hola", "preview_region": {**FIELD, "x": 900}})
     keyboard.assert_not_called()
+
+
+def test_agent_presses_a_shortcut_inside_the_session(service, monkeypatch):
+    seen = []
+
+    def press(keys, times, *, dispatch_guard):
+        with dispatch_guard():
+            seen.append((keys, times))
+        return {"pressed": 2}
+
+    monkeypatch.setattr(agent_tools, "keyboard_keys", press)
+    assert agent_tools.call_tool(service, "copilot_press_keys", {"keys": "ctrl+k ctrl+s"}) == {"pressed": 2}
+    assert seen == [("ctrl+k ctrl+s", 1)]
+
+
+@pytest.mark.parametrize("arguments, caller", [({"keys": "ctrl+nope"}, "agent"), ({"keys": "ctrl+enter", "times": 41}, "agent"),
+                                               ({"keys": "ctrl+enter"}, "ui")])
+def test_refused_shortcut_never_reaches_the_board(service, monkeypatch, arguments, caller):
+    monkeypatch.setattr(agent_tools, "keyboard_keys", lambda *a, **k: pytest.fail("The board was asked"))
+    with pytest.raises((BairdError, ValidationError)):
+        agent_tools.call_tool(service, "copilot_press_keys", arguments, caller=caller)
+
+
+def test_shortcut_without_a_copilot_session_is_refused(service, monkeypatch):
+    service.copilot.stop()
+    monkeypatch.setattr(agent_tools, "keyboard_keys", lambda *a, **k: pytest.fail("The board was asked"))
+    with pytest.raises(BairdError):
+        agent_tools.call_tool(service, "copilot_press_keys", {"keys": "ctrl+enter"})

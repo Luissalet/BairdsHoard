@@ -67,6 +67,7 @@ class Board:
         self.links, self.events, self.replies, self.reports = [], [], [], []
         self.advertising, self.advertised, self.advertise_errors, self.send_errors = False, [], 0, 0
         self.incoming, self.usb, self.feeds, self.typed = bytearray(), True, 0, []
+        self.pressed, self.press_errors = [], 0
         self.reloads, self.resets, self.next_code = 0, 0, None
         self.dog = Dog(self)
         self.mounted = True
@@ -190,6 +191,12 @@ class Board:
                 self.device = devices[0]
                 assert len(devices) == 1
 
+            def press(self, *codes):
+                if board.press_errors:
+                    board.press_errors -= 1
+                    raise RadioError("Unknown system firmware error: 0008")
+                board.pressed.append((board.clock, codes))
+
             def release_all(self):
                 self.device.send_report(b"\0" * 8)
 
@@ -202,7 +209,7 @@ class Board:
             def keycodes(self, char):
                 if char == "₿":
                     raise ValueError(char)
-                return (4,)
+                return (0xE1, 0x24) if char == "/" else (4,)
 
             def write(self, char):
                 self.keyboard.device.send_report(char.encode().ljust(8, b"\0")[:8])
@@ -230,6 +237,8 @@ class Board:
                                                          DEFAULT_HID_DESCRIPTOR=b"\x05\x01\xc0\x05\x0c\xc0"),
             "adafruit_hid": module("adafruit_hid"),
             "adafruit_hid.keyboard": module("adafruit_hid.keyboard", Keyboard=Keyboard),
+            "adafruit_hid.keycode": module("adafruit_hid.keycode", Keycode=SimpleNamespace(
+                CONTROL=0xE0, SHIFT=0xE1, ENTER=0x28, K=0x0E, S=0x16, F5=0x3E, modifier_bit=lambda code: 0)),
             "keyboard_layout_win_es": module("keyboard_layout_win_es", KeyboardLayout=Layout),
         }
 
@@ -241,7 +250,7 @@ def test_status_reports_health_and_echoes_the_request_id():
     board.at(5, lambda: board.incoming.extend(b"M105\n"))
     assert board.run(6) == "running"
     status, noise = board.replies
-    assert status["id"] == 7 and status["protocol"] == KEYBOARD and status["firmware"] == 4
+    assert status["id"] == 7 and status["protocol"] == KEYBOARD and status["firmware"] == 5
     assert status["paired"] and status["ready"] and status["links"] == 1 and status["drops"] == 0
     assert status["uptime_s"] == 4 and status["reset"] == "POWER_ON/STARTUP" and status["faults"] == 0
     assert noise == {"error": "interrupted"}
@@ -465,3 +474,46 @@ def test_new_note_on_the_drive_restarts_the_board_and_an_old_one_does_not():
     assert board.run(40) == "restarted"
     assert board.resets == 1 and 30 <= board.clock / 1000 <= 32.5
     assert board.run(60) == "running" and board.resets == 1  # After the restart the same note is old.
+
+
+def test_key_combinations_are_pressed_together_and_released_one_after_another():
+    board = Board("keyboard")
+    board.link(1)
+    board.ask(4, op="keys", protocol=KEYBOARD, id=1, combos=[["CONTROL", "F5"], ["CONTROL", "ENTER"]], hold_ms=50, gap_ms=100)
+    board.ask(5, op="keys", protocol=KEYBOARD, id=2, combos=[["CONTROL", "SHIFT", "/"]])
+    assert board.run(6) == "running"
+    assert board.replies == [{"pressed": 2, "id": 1}, {"pressed": 1, "id": 2}]
+    assert [codes for _, codes in board.pressed] == [(0xE0, 0x3E), (0xE0, 0x28), (0xE0, 0xE1, 0x24)]  # Shift is not doubled.
+    first, second = board.pressed[0][0], board.pressed[1][0]
+    assert 140 <= second - first <= 170  # Held 50 ms, then 100 ms before the next one.
+    assert board.reports.count(b"\0" * 8) == 3  # Every combination ends with all keys released.
+
+
+@pytest.mark.parametrize("combos, error", [
+    ([["CONTROL", "NOPE"]], "key"), ([["CONTROL", "modifier_bit"]], "key"), ([["CONTROL", "₿"]], "character"),
+    ([[]], "invalid"), ([], "invalid"), ("CONTROL", "invalid"), ([["K"] * 9], "invalid"),
+])
+def test_unknown_keys_press_nothing(combos, error):
+    board = Board("keyboard")
+    board.link(1)
+    board.ask(4, op="keys", protocol=KEYBOARD, combos=combos)
+    assert board.run(5) == "running"
+    assert board.replies == [{"error": error, "pressed": 0}] and board.pressed == []
+
+
+def test_radio_error_during_a_combination_reports_how_far_it_got_and_releases_the_keys():
+    board = Board("keyboard")
+    board.link(1)
+    board.press_errors = 1
+    board.ask(4, op="keys", protocol=KEYBOARD, combos=[["CONTROL", "S"], ["ENTER"]])
+    assert board.run(5) == "running"
+    assert board.replies == [{"error": "interrupted", "pressed": 0}]
+    assert board.reports[-1] == b"\0" * 8
+
+
+def test_the_mouse_board_presses_no_keys():
+    board = Board("mouse")
+    board.link(1)
+    board.ask(4, op="keys", protocol=MOUSE, combos=[["ENTER"]])
+    assert board.run(5) == "running"
+    assert board.replies == [{"error": "invalid"}] and board.pressed == []

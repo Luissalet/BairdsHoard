@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from .agent_sources import SourceArgs, SourceBoundArgs, SourceUndoArgs, call_on_source
 from .enhance import DEFAULT_ENHANCE, EFFECT_KEYS, OFF, demo_sample, effects_on, normalize_enhance
 from .errors import BairdError
-from .keyboard import input_status, keyboard_request, mouse_request, restart_input
+from .keyboard import input_status, keyboard_keys, keyboard_request, mouse_request, parse_keys, restart_input
 from .mouse_routines import MousePoint, MouseRoutine, RoutineStart
 from .hoard_link.agentkit import Empty, Tool, ann
 from .hoard_link.agentkit import call_tool as _call_tool
@@ -33,7 +33,7 @@ enhance_set turns the GPU enhancement on and chooses the effects (denoise, upsca
 Copilot mode guides the person live on that screen: copilot_show draws steps over the live picture (a red dot where to click, boxes, arrows, the text to type, the keys to press) with one short instruction each as a subtitle under it, and Baird moves from step to step by itself by watching the screen, so send the whole plan in one call and let it wait (wait_s); it answers when the plan is done or the person needs you, with the picture. Its message is you talking to the person in the conversation beside the picture, where they can write back (event say). Point at things by the text they show ("click": "Guardar") whenever they have one: no look needed and it follows scrolling. copilot_look is the cheap way to see the screen while guiding (nothing is saved), copilot_find says where a text is, copilot_wait waits for the person, copilot_stop ends the session. The person clicks and types during guidance.
 Use input_status to check both Bluetooth devices in one USB scan. It reports USB presence, enabled state and paired connection, and each board's health: uptime, Bluetooth drops since it started and its latest error. A write waits a few seconds for a link that has just dropped. If a board stays without Bluetooth or stops answering, input_restart restarts it without touching the USB cable. A board reported with deaf=true has a blocked serial port: the other board keeps working, Baird restarts the blocked one through its drive within seconds, and input_restart asks again the same way. For 10 seconds after a restart Baird leaves the boards alone: input_status returns the last state with busy=true and a write waits.
 For a requested mouse move or single click, use mouse_move or mouse_click with x and y in 0..1 on the destination desktop, excluding capture borders. Check pointer alignment with mouse_move first.
-During an active HDMI session, focus the field and call copilot_type_text with text and preview_region around the draft (full HDMI coordinates). Inspect the returned image. If the image is missing or the draft has not appeared yet, look again without retyping. The local /keyboard.html panel also supports typing. Each device has its own switch
+During an active HDMI session, focus the field and call copilot_type_text with text and preview_region around the draft (full HDMI coordinates). Inspect the returned image. If the image is missing or the draft has not appeared yet, look again without retyping. For a shortcut or any key that is not text (ctrl+enter, alt+tab, esc, arrows, f5, a sequence like ctrl+k ctrl+s) call copilot_press_keys with keys, and times to repeat it; it takes the same preview_region. The local /keyboard.html panel also supports typing and shortcuts. Each device has its own switch
 in Baird. An inactive device leaves visual copilot guidance available. GET /copilot describes both modes.
 A captured picture may contain private information. Describe what the task needs."""
 
@@ -64,9 +64,26 @@ class CopilotTypeArgs(BaseModel):
     preview_region: RegionArg | None = Field(None, description="Return a fresh JPEG of this field after typing. Coordinates refer to the full HDMI input, including borders.")
 
 
+class CopilotKeysArgs(BaseModel):
+    keys: str = Field(min_length=1, max_length=400, description='One shortcut such as "ctrl+enter", or several in order separated by spaces: "ctrl+k ctrl+s". Join the keys of one shortcut with +. Modifiers: ctrl, shift, alt, altgr, win. Named keys: enter, esc, tab, space, backspace, supr, insert, inicio, fin, pageup, pagedown, up, down, left, right, f1-f24, capslock, printscreen, menu, plus, minus, comma, period. Any other key is the character it types in the Spanish layout (ctrl+c, ctrl+/).')
+    times: int = Field(1, ge=1, le=40, description="Press the whole sequence this many times, for example down with times=5. At most 40 presses per call.")
+    preview_region: RegionArg | None = Field(None, description="Return a fresh JPEG of this rectangle after the keys. Coordinates refer to the full HDMI input, including borders.")
+
+
 def _copilot_type_text(svc: Services, args: CopilotTypeArgs):
     if not args.text.isprintable():
         raise BairdError("invalid", "El teclado admite una sola línea de texto imprimible.")
+    return _copilot_keyboard(svc, lambda guard: keyboard_request(args.text, dispatch_guard=guard), args.preview_region)
+
+
+def _copilot_press_keys(svc: Services, args: CopilotKeysArgs):
+    parse_keys(args.keys)  # An unreadable shortcut is refused before the session is looked at.
+    return _copilot_keyboard(svc, lambda guard: keyboard_keys(args.keys, args.times, dispatch_guard=guard),
+                             args.preview_region)
+
+
+def _copilot_keyboard(svc: Services, send, preview_region):
+    """Send keyboard input to the HDMI computer inside the copilot session that was active when it was asked."""
 
     @contextmanager
     def input_target():
@@ -78,7 +95,7 @@ def _copilot_type_text(svc: Services, args: CopilotTypeArgs):
 
     with input_target() as target:
         original_target = target
-        region = parse_region(args.preview_region.model_dump(), svc.library.input_size()) if args.preview_region else None
+        region = parse_region(preview_region.model_dump(), svc.library.input_size()) if preview_region else None
 
     @contextmanager
     def dispatch_guard():
@@ -87,7 +104,7 @@ def _copilot_type_text(svc: Services, args: CopilotTypeArgs):
                 raise BairdError("conflict", "La sesión o la fuente ha cambiado. Comprueba el campo de destino.")
             yield
 
-    result = keyboard_request(args.text, dispatch_guard=dispatch_guard)
+    result = send(dispatch_guard)
     if region is None:
         return result
     try:
@@ -491,6 +508,10 @@ TOOLS: list[Tool] = [
          lambda s, a: {"events": s.watch.events(a.limit)}),
     Tool("copilot_type_text", _d("Type the requested line into the focused field using the paired HDMI computer's Bluetooth keyboard. Inspect the draft before sending or retrying."),
          CopilotTypeArgs, ann(idempotent=False), _copilot_type_text, timeout_s=90, capped=False),
+    Tool("copilot_press_keys", _d("Press a keyboard shortcut or a sequence of them on the paired HDMI computer with its Bluetooth keyboard: ctrl+enter, alt+tab, ctrl+k ctrl+s, win, f5, esc.",
+                                  "The keys go to whatever has the focus there. Look at the screen afterwards (preview_region returns it in the same answer) and never repeat an unconfirmed shortcut without looking.",
+                                  "atajo, combinación de teclas, hotkey, shortcut, pulsar teclas, ctrl+enter"),
+         CopilotKeysArgs, ann(idempotent=False), _copilot_press_keys, timeout_s=90, capped=False),
     Tool("input_status", _d("Check both Bluetooth input boards in one USB scan."), Empty, ann(read_only=True),
          lambda s, a: input_status()),
     Tool("input_restart", _d("Restart one Bluetooth input board. Its link to the destination computer returns within a few seconds. Check input_status afterwards."),
@@ -601,6 +622,6 @@ def tool_catalog() -> list[dict[str, Any]]:
 
 
 def call_tool(svc: Services, name: str, arguments: Optional[dict[str, Any]], caller: str = "agent") -> Any:
-    if name == "copilot_type_text" and caller != "agent":
+    if name in ("copilot_type_text", "copilot_press_keys") and caller != "agent":
         raise BairdError("forbidden", "Usa la conexión autenticada del copiloto o el panel local de teclado.", status=403)
     return _call_tool(TOOLS_BY_NAME, svc, name, arguments)

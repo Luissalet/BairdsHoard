@@ -85,6 +85,11 @@
       <button id="send" class="btn" type="button" disabled>Enviar texto</button>
       <button id="refresh" class="btn ghost" type="button">Comprobar conexión</button>
     </div>
+    <label for="keys">Atajo para el equipo de destino</label>
+    <input id="keys" type="text" maxlength="400" autocomplete="off" spellcheck="false" placeholder="ctrl+enter · alt+tab · ctrl+k ctrl+s · esc · f5">
+    <div class="controls">
+      <button id="send-keys" class="btn" type="button" disabled>Enviar atajo</button>
+    </div>
     <p id="result" role="status"></p>
   </main>
   <script type="module" src="/keyboard.js"></script>
