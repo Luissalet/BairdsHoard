@@ -53,6 +53,9 @@ def fresh_link(monkeypatch):
     monkeypatch.setattr(link, "_usb_failures", lambda: 0)
     monkeypatch.setattr(link, "_blocked", {})
     monkeypatch.setattr(link, "_healed", {})
+    monkeypatch.setattr(link, "_port_roles", {})
+    monkeypatch.setattr(link, "_quiet", {"until": 0.0})
+    monkeypatch.setattr(link, "_drive_cache", {"at": None, "found": {}, "thread": None})
     monkeypatch.setattr(link, "_drives", lambda: {})
 
 
@@ -309,3 +312,51 @@ def test_restart_without_serial_port_or_drive_reports_the_failure(monkeypatch):
     with pytest.raises(BairdError) as failure:
         restart_input("mouse")
     assert failure.value.code == "no_device"
+
+
+def two_boards(monkeypatch, mouse_replies, keyboard_replies):
+    devices = {"COM1": Device(mouse_replies, echo=True), "COM2": Device(keyboard_replies, echo=True)}
+    ports = [SimpleNamespace(vid=BOARD[0], pid=BOARD[1], device=name) for name in devices]
+    monkeypatch.setattr(list_ports, "comports", lambda: ports)
+    monkeypatch.setattr(serial, "Serial", lambda device, *args, **kwargs: devices[device])
+    return devices
+
+
+def test_both_boards_restart_in_one_pass_and_are_left_alone_while_they_start(monkeypatch):
+    mouse = {"protocol": MOUSE_PROTOCOL, "paired": True, "enabled": True}
+    keyboard = {"protocol": PROTOCOL, "paired": True, "enabled": True}
+    devices = two_boards(monkeypatch, [mouse, mouse, {"restarting": "reset"}], [keyboard, keyboard, {"restarting": "reset"}])
+    clock = [50.0]
+    monkeypatch.setattr(link, "monotonic", lambda: clock[0])
+    assert input_status()["keyboard"]["paired"] is True
+    outcomes = link.restart_inputs()
+    assert outcomes["mouse"]["restarting"] == outcomes["keyboard"]["restarting"] == "reset"
+    assert [d.requests[-1]["op"] for d in devices.values()] == ["restart", "restart"]
+    asked = [len(d.requests) for d in devices.values()]
+    clock[0] += link.QUIET_S - 1
+    assert input_status()["mouse"]["busy"] is True  # The last state stands. No port is opened.
+    assert [len(d.requests) for d in devices.values()] == asked
+
+
+def test_blocked_port_is_charged_to_the_board_that_last_answered_there(monkeypatch, tmp_path):
+    from threading import Event
+    release = Event()
+    mouse = {"protocol": MOUSE_PROTOCOL, "paired": True, "enabled": True}
+    keyboard = {"protocol": PROTOCOL, "paired": True, "enabled": True}
+    devices = two_boards(monkeypatch, [mouse], [keyboard])
+    assert input_status()["mouse"]["port"] == "COM1"
+
+    def open_port(device, *args, **kwargs):  # The mouse port blocks while the keyboard board is away, restarting.
+        release.wait(20)
+        raise OSError("The device has gone")
+
+    monkeypatch.setattr(serial, "Serial", open_port)
+    monkeypatch.setattr(list_ports, "comports", lambda: [SimpleNamespace(vid=BOARD[0], pid=BOARD[1], device="COM1")])
+    monkeypatch.setattr(link, "OPEN_WAIT_S", 0.05)
+    monkeypatch.setattr(link, "_drives", lambda: {"mouse": tmp_path, "keyboard": tmp_path})
+    try:
+        states = input_status()
+        assert states["mouse"].get("deaf") is True and states["mouse"]["port"] == "COM1"
+        assert states["keyboard"] == {"usb": False, "paired": False}
+    finally:
+        release.set()

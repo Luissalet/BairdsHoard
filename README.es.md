@@ -107,7 +107,7 @@ La app lleva además procedimientos de la biblioteca de skills de la familia par
 | `GET/POST /api/watch`, `PUT/DELETE /api/watch/{id}`, `POST /api/watch/{id}/check`, `GET /api/watch/events` | reglas de vigilancia |
 | `GET /api/hotkeys` | estado del ayudante de atajos globales |
 | `GET/PUT /api/settings`, `GET /api/devices` | ajustes (`enhance` es un objeto y una actualización parcial conserva las demás claves) |
-| `GET /api/input/status`, `POST /api/input/{role}/enabled`, `POST /api/input/{role}/restart` | Estado de las placas Bluetooth, activación o desactivación y reinicio por USB |
+| `GET /api/input/status`, `POST /api/input/{role}/enabled`, `POST /api/input/{role}/restart`, `POST /api/input/restart` | Estado de las placas Bluetooth, activación o desactivación, reinicio de una por USB y reinicio de las dos en una sola pasada |
 | `GET /copilot` | lo que lee un asistente para guiar a la persona: cómo están las cosas y cómo se maneja el copilot, en texto plano |
 | `POST /copilot/show`, `/copilot/wait`, `/copilot/stop` | mostrar pasos (o solo decir algo), esperar a que la persona necesite al asistente, terminar la sesión; `show` y `wait` responden con los eventos y, cuando hacen falta ojos, `look_url` |
 | `GET /copilot/look.jpg`, `GET /copilot/text` | la pantalla en un JPEG pequeño (`?w=`, `?region=x,y,w,h`); cada texto que hay en ella con su sitio (`?q=` busca uno) |

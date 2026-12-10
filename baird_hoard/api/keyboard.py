@@ -5,7 +5,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StrictBool
 
 from ..errors import BairdError
-from ..keyboard import input_status, keyboard_request, restart_input, set_input_enabled
+from ..keyboard import input_status, keyboard_request, restart_input, restart_inputs, set_input_enabled
 from .ui import _same_origin_settings_client
 
 router = APIRouter()
@@ -22,6 +22,15 @@ class InputChoice(BaseModel):
 @router.get("/api/input/status")
 def input_states():
     return JSONResponse(input_status(), headers={"Cache-Control": "no-store"})
+
+
+@router.post("/api/input/restart")
+def inputs_restart(request: Request):
+    """Restart both boards in one pass. Each role answers with its reply or with its error."""
+    if not _same_origin_settings_client(request):
+        raise BairdError("invalid", "Abre los controles en el PC de Baird.", status=403)
+    return {role: {"error": outcome.message} if isinstance(outcome, BairdError) else outcome
+            for role, outcome in restart_inputs().items()}
 
 
 @router.post("/api/input/{role}/enabled")

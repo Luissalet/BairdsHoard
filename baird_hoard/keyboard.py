@@ -21,13 +21,19 @@ OPEN_WAIT_S = 2.5  # A port that takes longer to open has stopped answering its 
 DRIVE_WAIT_S = 4.0
 HEAL_AFTER_S = 10.0  # A port blocked for this long is not a board that is just starting.
 HEAL_EVERY_S = 90.0
+HEAL_RETRY_S = 5.0  # A restart that could not be asked for is tried again this soon.
+DRIVES_FOR_S = 5.0  # The drives are looked up at most this often.
+QUIET_S = 10.0  # After a restart nobody opens a port: a board that is starting can block its neighbour's.
 NOTE = "baird-restart.txt"  # A board restarts when the content of this file on its drive changes.
 log = logging.getLogger("baird.input")
 _lock = Lock()
 _ids = count(1)
 _seen = {}
 _blocked = {}  # Port name -> (thread still waiting for the driver, since when).
-_healed = {}  # Role -> when Baird last asked that board to restart through its drive.
+_healed = {}  # Role -> when Baird may next ask that board to restart through its drive.
+_port_roles = {}  # Port name -> role of the board that last answered there.
+_drive_cache = {"at": None, "found": {}, "thread": None}
+_quiet = {"until": 0.0}
 _WATCHED = ("usb", "stuck", "deaf", "port", "error", "firmware", "enabled", "connected", "paired", "drops", "faults", "fault",
             "reset", "usb_resets")
 
@@ -122,13 +128,39 @@ def set_input_enabled(role, enabled):
 
 def restart_input(role):
     """Restart the whole board. Its USB port and its Bluetooth link return within a few seconds."""
-    try:
-        return _request(ROLES[role], {"op": "restart", "mode": "reset"})
-    except BairdError as exc:
+    outcome = restart_inputs([role])[role]
+    if isinstance(outcome, BairdError):
+        raise outcome
+    return outcome
+
+
+def restart_inputs(roles=tuple(ROLES)):
+    """Restart several boards in one pass, so no port is opened while a neighbour is starting."""
+    outcomes = _request(None, {"op": "restart", "mode": "reset", "roles": list(roles)})
+    for role, outcome in outcomes.items():
         # A board that cannot be asked over its serial port is asked through its drive.
-        if exc.code not in ("unavailable", "no_device") or not _restart_by_drive(role):
-            raise
-        return {"restarting": "reset", "through": "drive"}
+        if isinstance(outcome, BairdError) and outcome.code in ("unavailable", "no_device") and _restart_by_drive(role):
+            outcomes[role] = {"restarting": "reset", "through": "drive"}
+    return outcomes
+
+
+def _restart_all(packet, found, silent, deadline, states):
+    outcomes = {}
+    for role in packet["roles"]:
+        try:
+            if silent and not found[ROLES[role]]:
+                raise BairdError("unavailable", "Una placa USB no responde.")
+            outcomes[role] = _serve(ROLES[role], {"op": "restart", "mode": "reset"}, found, False, nullcontext, deadline,
+                                    states)
+        except BairdError as exc:
+            log.warning("restart of the %s board refused: %s", role, exc)
+            outcomes[role] = exc
+        except (OSError, ValueError) as exc:
+            log.warning("restart of the %s board without answer: %r", role, exc)
+            outcomes[role] = BairdError("unavailable", "Sin respuesta de la placa USB.")
+    if any(not isinstance(outcome, BairdError) for outcome in outcomes.values()):
+        _quiet["until"] = monotonic() + QUIET_S
+    return outcomes
 
 
 def mouse_request(action=None, x=None, y=None, *, dispatch_guard=nullcontext):
@@ -170,6 +202,7 @@ def _scan(opened, serial, list_ports):
         reported = status.get("protocol")
         if isinstance(reported, str) and reported in found:
             found[reported].append((port, status, device))
+            _port_roles[device] = next(role for role in ROLES if ROLES[role] == reported)
     return found, silent, blocked
 
 
@@ -196,16 +229,26 @@ def _drives():
                 continue
         return found
 
+    now = monotonic()
+    waiting = _drive_cache["thread"]
+    if (waiting is not None and waiting.is_alive()) or (
+            _drive_cache["at"] is not None and now - _drive_cache["at"] < DRIVES_FOR_S):
+        return _drive_cache["found"]
     try:
-        return _bounded(look, DRIVE_WAIT_S)
+        found = _bounded(look, DRIVE_WAIT_S)
+        _drive_cache.update(at=now, found=found, thread=None)
+    except _Blocked as exc:
+        _drive_cache.update(at=now, found={}, thread=exc.thread)
     except OSError:
-        return {}
+        _drive_cache.update(at=now, found={}, thread=None)
+    return _drive_cache["found"]
 
 
 def _restart_by_drive(role):
     """Ask a board to restart through its drive, the way in that is left when its serial port is blocked."""
     root = _drives().get(role)
     if root is None:
+        log.warning("%s board: no drive to ask for a restart", role)
         return False
 
     def leave():
@@ -216,9 +259,11 @@ def _restart_by_drive(role):
 
     try:
         _bounded(leave, DRIVE_WAIT_S)
-    except OSError:
+    except OSError as exc:
+        log.warning("%s board: its drive %s did not take the restart: %r", role, root, exc)
         return False
-    _healed[role] = monotonic()
+    _healed[role] = monotonic() + HEAL_EVERY_S
+    _quiet["until"] = monotonic() + QUIET_S
     _blocked.clear()  # The board comes back as a new device: its port is tried again.
     log.warning("%s board: restart asked through its drive %s", role, root)
     return True
@@ -230,8 +275,8 @@ def _heal(states):
     if not _blocked or any(now - since < HEAL_AFTER_S for _, since in _blocked.values()):
         return
     for role, state in states.items():
-        if state.get("deaf") and now - _healed.get(role, -HEAL_EVERY_S) >= HEAL_EVERY_S:
-            _healed[role] = now  # One attempt per period, whether or not the drive answers.
+        if state.get("deaf") and now >= _healed.get(role, now):
+            _healed[role] = now + HEAL_RETRY_S  # A restart that was asked for moves this to the next period.
             _restart_by_drive(role)
 
 
@@ -284,11 +329,21 @@ def _states(found, silent, blocked=()):
             result[role] = {"usb": False, "paired": False}
     missing = [state for state in result.values() if state.get("usb") is False]
     if blocked and missing:
-        # A port that does not open belongs to a board that is still on USB. Its drive says which one.
-        drives = _drives() if len(missing) > len(blocked) else {}
-        for role, state in result.items():
-            if state.get("usb") is False and (not drives or role in drives):
-                state.update(usb=True, stuck=True, deaf=True, port=blocked[0] if len(blocked) == 1 else None)
+        # A port that does not open belongs to a board that is still on USB: the one that last answered there.
+        unknown = []
+        for device in blocked:
+            state = result.get(_port_roles.get(device))
+            if state is None:
+                unknown.append(device)
+            elif state.get("usb") is False:
+                state.update(usb=True, stuck=True, deaf=True, port=device)
+        left = [role for role, state in result.items() if state.get("usb") is False]
+        if unknown and left:
+            # A port nobody has answered on yet. The drives say which boards are on USB.
+            drives = _drives() if len(left) > len(unknown) else {}
+            for role in left:
+                if not drives or role in drives:
+                    result[role].update(usb=True, stuck=True, deaf=True, port=unknown[0] if len(unknown) == 1 else None)
         missing = [state for state in missing if not state.get("deaf")]
     try:
         if missing and _usb_failures():
@@ -319,8 +374,14 @@ def _request(protocol, packet, dispatch_guard=nullcontext):
         from serial.tools import list_ports
     except ImportError as exc:
         raise BairdError("unavailable", "Instala pyserial en el entorno de Baird para conectar la placa.") from exc
+    reading = protocol is None and packet is None
+    if _quiet["until"] and (wait := _quiet["until"] - monotonic()) > 0:
+        if reading and _seen:
+            # Boards that are restarting are left alone: the last state read stands until they are back.
+            return {role: {**state, "busy": True} for role, state in _seen.items()}
+        sleep(min(wait, QUIET_S))
     if not _lock.acquire(timeout=3.5 if protocol else 1):
-        if protocol is None and _seen:
+        if reading and _seen:
             # A long write holds the boards: the last state read is still the best answer.
             return {role: {**state, "busy": True} for role, state in _seen.items()}
         raise BairdError("busy", "Baird está usando las placas USB.")
@@ -337,8 +398,10 @@ def _request(protocol, packet, dispatch_guard=nullcontext):
                         raise _Retry()
                     _note(states)
                     _heal(states)
-                    if protocol is None:
+                    if reading:
                         return states
+                    if protocol is None:
+                        return _restart_all(packet, found, silent, deadline, states)
                     return _serve(protocol, packet, found, silent, dispatch_guard, deadline, states)
             except _Retry:
                 sleep(0.25)

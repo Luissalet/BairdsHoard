@@ -113,16 +113,20 @@ export function mountInputControls(container, { english = false, onChange = () =
     reconnect.disabled = true;
     outcome.textContent = language.reconnecting;
     const failures = [];
-    for (const role of roles) {
-      try { await post("/api/input/" + role + "/restart", {}); } catch (error) { failures.push(language[role] + ": " + error.message); }
+    try {
+      // One request for both boards: no port is opened while the other board is starting.
+      const outcomes = await post("/api/input/restart", {});
+      for (const role of roles) if (outcomes[role]?.error) failures.push(language[role] + ": " + outcomes[role].error);
+    } catch (error) {
+      for (const role of roles) failures.push(language[role] + ": " + error.message);
     }
     outcome.textContent = failures.length ? failures.join(" ") : language.reconnected;
-    if (failures.length < roles.length) settling = Date.now() + 8000;
+    if (failures.length < roles.length) settling = Date.now() + 10500;
     window.setTimeout(() => {
       reconnect.disabled = false;
       if (!failures.length) outcome.textContent = "";
       refresh();
-    }, failures.length < roles.length ? 8100 : 0);
+    }, failures.length < roles.length ? 10600 : 0);
   };
   document.addEventListener("visibilitychange", refresh);
   window.setInterval(refresh, 5000);

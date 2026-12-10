@@ -120,7 +120,7 @@ This app carries procedures from the skill library of the family's workspace for
 | `GET/POST /api/watch`, `PUT/DELETE /api/watch/{id}`, `POST /api/watch/{id}/check`, `GET /api/watch/events` | screen watch rules |
 | `GET /api/hotkeys` | global shortcut helper status |
 | `GET/PUT /api/settings`, `GET /api/devices` | settings (`enhance` is an object; a partial update keeps the other keys) |
-| `GET /api/input/status`, `POST /api/input/{role}/enabled`, `POST /api/input/{role}/restart` | Bluetooth board status, enable or disable a board, and restart it over USB |
+| `GET /api/input/status`, `POST /api/input/{role}/enabled`, `POST /api/input/{role}/restart`, `POST /api/input/restart` | Bluetooth board status, enable or disable a board, restart one over USB, and restart both in one pass |
 | `GET /copilot` | what an assistant reads to guide the person: where things stand and how to drive the copilot, as plain text |
 | `POST /copilot/show`, `/copilot/wait`, `/copilot/stop` | show steps (or just say something), wait until the person needs the assistant, end the session; `show` and `wait` answer with the events and, when eyes are needed, `look_url` |
 | `GET /copilot/look.jpg`, `GET /copilot/text` | the screen as a small JPEG (`?w=`, `?region=x,y,w,h`); every text on it with its place (`?q=` finds one) |
