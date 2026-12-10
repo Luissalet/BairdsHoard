@@ -70,6 +70,7 @@ class Board:
         self.reloads, self.resets, self.next_code = 0, 0, None
         self.dog = Dog(self)
         self.mounted = True
+        self.note = None
         self.runtime = Runtime(self)
 
     # --- what the test does to the board ---
@@ -100,7 +101,7 @@ class Board:
         time.sleep = self._sleep
         __import__("os").getenv = self._getenv
         try:
-            exec(compile(SOURCE.read_text(encoding="utf-8"), str(SOURCE), "exec"), {"__name__": "__main__"})
+            exec(compile(SOURCE.read_text(encoding="utf-8"), str(SOURCE), "exec"), {"__name__": "__main__", "open": self._open})
         except Done:
             return "running"
         except Restart:
@@ -115,6 +116,11 @@ class Board:
         return "ended"
 
     # --- the simulated machine ---
+    def _open(self, path, mode="r"):
+        if path != "/baird-restart.txt" or self.note is None:
+            raise OSError(2)
+        return __import__("io").BytesIO(self.note)
+
     def _getenv(self, key, default=None):
         return self.role if key == "BAIRD_HID_ROLE" else default
 
@@ -235,7 +241,7 @@ def test_status_reports_health_and_echoes_the_request_id():
     board.at(5, lambda: board.incoming.extend(b"M105\n"))
     assert board.run(6) == "running"
     status, noise = board.replies
-    assert status["id"] == 7 and status["protocol"] == KEYBOARD and status["firmware"] == 3
+    assert status["id"] == 7 and status["protocol"] == KEYBOARD and status["firmware"] == 4
     assert status["paired"] and status["ready"] and status["links"] == 1 and status["drops"] == 0
     assert status["uptime_s"] == 4 and status["reset"] == "POWER_ON/STARTUP" and status["faults"] == 0
     assert noise == {"error": "interrupted"}
@@ -447,3 +453,15 @@ def test_forget_clears_the_usb_restart_count():
     board.ask(1, op="forget", protocol=MOUSE)
     board.run(2)
     assert board.replies[0]["usb_resets"] == 0 and bytes(board.nvm[112:115]) == b"U\x00\x00"
+
+
+def test_new_note_on_the_drive_restarts_the_board_and_an_old_one_does_not():
+    board = Board("keyboard")
+    board.note = b"1"
+    board.at(30, lambda: setattr(board, "note", b"2"))
+    assert board.run(29) == "running" and board.resets == 0  # The note that was there at the start asks for nothing.
+    board = Board("keyboard")
+    board.at(30, lambda: setattr(board, "note", b"2"))
+    assert board.run(40) == "restarted"
+    assert board.resets == 1 and 30 <= board.clock / 1000 <= 32.5
+    assert board.run(60) == "running" and board.resets == 1  # After the restart the same note is old.

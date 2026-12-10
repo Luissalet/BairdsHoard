@@ -51,6 +51,9 @@ def fresh_link(monkeypatch):
     monkeypatch.setattr(link, "LINK_WAIT_S", 0)
     monkeypatch.setattr(link, "sleep", lambda seconds: None)
     monkeypatch.setattr(link, "_usb_failures", lambda: 0)
+    monkeypatch.setattr(link, "_blocked", {})
+    monkeypatch.setattr(link, "_healed", {})
+    monkeypatch.setattr(link, "_drives", lambda: {})
 
 
 def connect(monkeypatch, replies):
@@ -244,3 +247,65 @@ def test_powered_board_whose_usb_does_not_answer_is_reported_as_stuck(monkeypatc
     connect(monkeypatch, [{"protocol": PROTOCOL, "paired": True}])
     states = input_status()
     assert "stuck" not in states["keyboard"] and states["mouse"]["stuck"] is True
+
+
+def blocked_keyboard(monkeypatch, tmp_path):
+    """A mouse board that answers and a keyboard board whose port never opens."""
+    from threading import Event
+    release = Event()
+    mouse = Device([{"protocol": MOUSE_PROTOCOL, "paired": True, "enabled": True}] * 9, echo=True)
+    ports = [SimpleNamespace(vid=BOARD[0], pid=BOARD[1], device=name) for name in ("COM1", "COM2")]
+    monkeypatch.setattr(list_ports, "comports", lambda: ports)
+
+    def open_port(device, *args, **kwargs):
+        if device == "COM1":
+            return mouse
+        release.wait(20)
+        raise OSError("The device has gone")  # What a blocked call returns once the board leaves.
+
+    monkeypatch.setattr(serial, "Serial", open_port)
+    monkeypatch.setattr(link, "OPEN_WAIT_S", 0.05)
+    monkeypatch.setattr(link, "_drives", lambda: {"keyboard": tmp_path})
+    return mouse, release
+
+
+def test_port_that_never_opens_does_not_hold_up_the_other_board(monkeypatch, tmp_path):
+    mouse, release = blocked_keyboard(monkeypatch, tmp_path)
+    try:
+        states = input_status()
+        assert states["mouse"]["paired"] is True
+        assert states["keyboard"] == {"usb": True, "paired": False, "stuck": True, "deaf": True, "port": "COM2"}
+        assert input_status()["mouse"]["paired"] is True  # The blocked port is not tried again while it is blocked.
+        assert len(link._blocked) == 1 and not (tmp_path / link.NOTE).exists()
+        with pytest.raises(BairdError) as failure:
+            keyboard_request("hola")
+        assert failure.value.code == "unavailable" and "Reconectar" in failure.value.message
+    finally:
+        release.set()
+
+
+def test_blocked_board_is_restarted_through_its_drive_once_per_period(monkeypatch, tmp_path):
+    mouse, release = blocked_keyboard(monkeypatch, tmp_path)
+    clock = [100.0]
+    monkeypatch.setattr(link, "monotonic", lambda: clock[0])
+    try:
+        input_status()
+        assert not (tmp_path / link.NOTE).exists()  # It may be a board that is starting.
+        clock[0] += link.HEAL_AFTER_S + 1
+        input_status()
+        first = (tmp_path / link.NOTE).read_text()
+        assert first.isdigit() and not link._blocked  # The port of the restarted board is tried again.
+        clock[0] += 5
+        input_status()
+        assert (tmp_path / link.NOTE).read_text() == first
+        assert restart_input("keyboard") == {"restarting": "reset", "through": "drive"}  # The button always asks.
+        assert (tmp_path / link.NOTE).read_text() != first
+    finally:
+        release.set()
+
+
+def test_restart_without_serial_port_or_drive_reports_the_failure(monkeypatch):
+    monkeypatch.setattr(list_ports, "comports", lambda: [])
+    with pytest.raises(BairdError) as failure:
+        restart_input("mouse")
+    assert failure.value.code == "no_device"

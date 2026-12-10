@@ -4,14 +4,16 @@ export function mountInputControls(container, { english = false, onChange = () =
     mouse: "Mouse", keyboard: "Keyboard", off: "Off", waiting: "Waiting for Bluetooth",
     ready: "Connected", pairing: "Pairing", missing: "USB disconnected", old: "Update firmware",
     unknown: "Unavailable", loading: "Checking…", toggle: "Bluetooth", stuck: "USB not answering",
-    replug: "The board has power but its USB port does not answer. Unplug it and plug it in again.",
+    replug: "The board has power but its USB port does not answer. It restarts itself within a minute. If it stays like this, unplug it and plug it in again.",
+    deaf: "The board's serial port does not answer. Baird restarts the board by itself within seconds; Reconnect asks again.",
     reconnect: "Reconnect", reconnecting: "Reconnecting…", reconnected: "Boards restarted. Bluetooth returns in a few seconds.",
     reconnectHint: "Restart both boards over USB"
   } : {
     mouse: "Ratón", keyboard: "Teclado", off: "Desactivado", waiting: "Esperando Bluetooth",
     ready: "Conectado", pairing: "Emparejando", missing: "Sin USB", old: "Actualizar firmware",
     unknown: "Sin respuesta", loading: "Comprobando…", toggle: "Bluetooth", stuck: "USB bloqueado",
-    replug: "La placa tiene corriente pero su USB no responde. Desenchúfala y vuelve a enchufarla.",
+    replug: "La placa tiene corriente pero su USB no responde. Se reinicia sola en menos de un minuto. Si sigue así, desenchúfala y vuelve a enchufarla.",
+    deaf: "El puerto serie de la placa no responde. Baird la reinicia solo en unos segundos; Reconectar lo vuelve a pedir.",
     reconnect: "Reconectar", reconnecting: "Reconectando…", reconnected: "Placas reiniciadas. El Bluetooth vuelve en unos segundos.",
     reconnectHint: "Reinicia las dos placas por USB"
   };
@@ -32,7 +34,7 @@ export function mountInputControls(container, { english = false, onChange = () =
       status.paired ? "ready" : status.connected ? "pairing" : "waiting";
     c.button.dataset.state = state;
     c.label.textContent = language[state];
-    c.button.title = error || (state === "stuck" ? language.replug :
+    c.button.title = error || (state === "stuck" ? (status.deaf ? language.deaf : language.replug) :
       status?.usb && typeof status.enabled !== "boolean" ? language.old : language[role] + " Bluetooth");
     c.button.setAttribute("aria-checked", String(status?.enabled === true));
     c.button.disabled = c.writing || typeof status?.enabled !== "boolean";

@@ -8,7 +8,7 @@ import supervisor
 import time
 import usb_cdc
 
-FIRMWARE = 3
+FIRMWARE = 4
 # Files copied to the volume take effect on the next restart, never in the middle of a session.
 supervisor.runtime.autoreload = False
 # An error that escapes everything below restarts the program instead of ending it.
@@ -31,6 +31,8 @@ PAIRING_MS = 60000  # An unpaired peer may hold the link this long.
 SETTLE_MS = 1500  # The host reads the services again after every reconnection.
 SEND_ATTEMPTS = 3
 USB_WAITS = (20, 60, 300, 900, 3600)  # Seconds without USB before each restart of the board.
+NOTE = "/baird-restart.txt"  # The host writes here to restart a board whose serial port has stopped answering.
+NOTE_MS = 2000
 
 
 def ms():
@@ -136,6 +138,19 @@ def mark_usb():
         pass
 
 
+def note():
+    """What the host last wrote on the drive. Looking into another folder first makes this read the drive again."""
+    try:
+        os.stat("/lib/adafruit_ble")
+    except OSError:
+        pass
+    try:
+        with open(NOTE, "rb") as file:
+            return file.read(24)
+    except OSError:
+        return None
+
+
 while not supervisor.runtime.usb_connected:
     feed()
     watch_usb(ms())
@@ -202,6 +217,7 @@ advertisement.appearance = 962 if MOUSE else 961
 port = usb_cdc.data
 port.write_timeout = 0.3
 
+noted = note()
 was_connected = False
 links = 0
 drops = 0
@@ -365,9 +381,14 @@ def serve():
     frame = bytearray()
     overflow = False
     care_at = 0
+    note_at = 0
     while True:
         feed()
         now = ms()
+        if now >= note_at:
+            note_at = now + NOTE_MS
+            if note() != noted:
+                microcontroller.reset()
         if now >= care_at:
             care_at = now + 100
             watch_usb(now)

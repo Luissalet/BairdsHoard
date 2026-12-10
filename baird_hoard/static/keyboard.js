@@ -42,7 +42,8 @@ function health(status) {
 const check = mountInputControls(document.querySelector("#input-switches"), {
   onChange(role, status, error) {
     const ready = Boolean(status?.usb && status.enabled !== false && status.paired);
-    const message = error || (status?.stuck ? "La placa tiene corriente pero su USB no responde. Desenchúfala y vuelve a enchufarla." :
+    const message = error || (status?.deaf ? "El puerto serie de la placa no responde. Baird la reinicia solo en unos segundos; Reconectar lo vuelve a pedir." :
+      status?.stuck ? "La placa tiene corriente pero su USB no responde. Se reinicia sola en menos de un minuto. Si sigue así, desenchúfala y vuelve a enchufarla." :
       !status?.usb ? "Conecta la placa por USB al PC de Baird." :
       status.enabled === false ? "Bluetooth desactivado." :
       ready ? "Conectado al equipo de destino." : "Placa USB lista. Esperando conexión Bluetooth.") + (error ? "" : health(status));
