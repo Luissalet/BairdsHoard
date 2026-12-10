@@ -48,6 +48,18 @@ class Dog:
         self.board.feeds += 1
 
 
+class Runtime:
+    autoreload = True
+    run_reason = "supervisor.RunReason.STARTUP"
+
+    def __init__(self, board):
+        self.board = board
+
+    @property
+    def usb_connected(self):
+        return self.board.mounted
+
+
 class Board:
     def __init__(self, role="mouse", nvm=None):
         self.role, self.clock, self.until = role, 0.0, 0.0
@@ -57,7 +69,8 @@ class Board:
         self.incoming, self.usb, self.feeds, self.typed = bytearray(), True, 0, []
         self.reloads, self.resets, self.next_code = 0, 0, None
         self.dog = Dog(self)
-        self.runtime = SimpleNamespace(autoreload=True, run_reason="supervisor.RunReason.STARTUP")
+        self.mounted = True
+        self.runtime = Runtime(self)
 
     # --- what the test does to the board ---
     def at(self, second, action):
@@ -222,7 +235,7 @@ def test_status_reports_health_and_echoes_the_request_id():
     board.at(5, lambda: board.incoming.extend(b"M105\n"))
     assert board.run(6) == "running"
     status, noise = board.replies
-    assert status["id"] == 7 and status["protocol"] == KEYBOARD and status["firmware"] == 2
+    assert status["id"] == 7 and status["protocol"] == KEYBOARD and status["firmware"] == 3
     assert status["paired"] and status["ready"] and status["links"] == 1 and status["drops"] == 0
     assert status["uptime_s"] == 4 and status["reset"] == "POWER_ON/STARTUP" and status["faults"] == 0
     assert noise == {"error": "interrupted"}
@@ -376,5 +389,61 @@ def test_restart_on_request():
     assert board.run(3) == "restarted" and board.replies == [{"restarting": "reload"}] and board.reloads == 1
     assert board.resets == 0
     board = Board()
+    board.ask(1, op="restart", protocol=MOUSE, mode="reset")
+    assert board.run(3) == "restarted" and board.replies == [{"restarting": "reset"}] and board.resets == 1
+    board = Board()
     board.ask(1, op="restart", protocol=KEYBOARD)
     assert board.run(3) == "running" and board.replies == [{"error": "protocol"}]
+
+
+def test_board_without_usb_restarts_itself_and_waits_longer_each_time():
+    board = Board("keyboard")
+    board.mounted = False
+    assert board.run(59) == "running" and board.resets == 0 and not board.advertised
+    board = Board("keyboard")
+    board.mounted = False
+    assert board.run(62) == "restarted" and board.resets == 1
+    assert bytes(board.nvm[112:115]) == b"U\x01\x01"
+
+    second = Board("keyboard", nvm=board.nvm)
+    second.mounted = False
+    assert second.run(119) == "running"
+    second = Board("keyboard", nvm=board.nvm)
+    second.mounted = False
+    assert second.run(122) == "restarted" and bytes(second.nvm[112:115]) == b"U\x02\x02"
+
+
+def test_usb_lost_while_running_restarts_the_board_and_a_working_port_clears_the_count():
+    def board_losing_usb_at_30s(tries):
+        board = Board(nvm=bytearray(b"\xff" * 112 + bytes((ord("U"), tries, 2)) + b"\xff" * 141))
+        board.at(30, lambda: setattr(board, "mounted", False))
+        return board
+
+    board = board_losing_usb_at_30s(2)
+    board.ask(5, op="status")
+    board.ask(20, op="status")
+    assert board.run(29) == "running"
+    assert [reply["usb_resets"] for reply in board.replies] == [2, 2]
+    assert bytes(board.nvm[112:115]) == b"U\x00\x02"
+
+    board = board_losing_usb_at_30s(0)
+    assert board.run(89) == "running" and board.resets == 0
+    board = board_losing_usb_at_30s(0)
+    assert board.run(92) == "restarted" and board.resets == 1 and bytes(board.nvm[112:115]) == b"U\x01\x03"
+
+
+def test_long_outage_keeps_restarting_hourly_without_wearing_the_memory():
+    nvm = bytearray(b"\xff" * 112 + b"U\x05\x05" + b"\xff" * 141)
+    board = Board(nvm=nvm)
+    board.mounted = False
+    assert board.run(3599) == "running"
+    board = Board(nvm=nvm)
+    board.mounted = False
+    assert board.run(3602) == "restarted" and bytes(nvm[112:115]) == b"U\x05\x05"
+
+
+def test_forget_clears_the_usb_restart_count():
+    board = Board(nvm=bytearray(b"\xff" * 112 + b"U\x00\x07" + b"\xff" * 141))
+    board.ask(1, op="forget", protocol=MOUSE)
+    board.run(2)
+    assert board.replies[0]["usb_resets"] == 0 and bytes(board.nvm[112:115]) == b"U\x00\x00"

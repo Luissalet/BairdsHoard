@@ -3,11 +3,17 @@ export function mountInputControls(container, { english = false, onChange = () =
   const language = english ? {
     mouse: "Mouse", keyboard: "Keyboard", off: "Off", waiting: "Waiting for Bluetooth",
     ready: "Connected", pairing: "Pairing", missing: "USB disconnected", old: "Update firmware",
-    unknown: "Unavailable", loading: "Checking…", toggle: "Bluetooth"
+    unknown: "Unavailable", loading: "Checking…", toggle: "Bluetooth", stuck: "USB not answering",
+    replug: "The board has power but its USB port does not answer. Unplug it and plug it in again.",
+    reconnect: "Reconnect", reconnecting: "Reconnecting…", reconnected: "Boards restarted. Bluetooth returns in a few seconds.",
+    reconnectHint: "Restart both boards over USB"
   } : {
     mouse: "Ratón", keyboard: "Teclado", off: "Desactivado", waiting: "Esperando Bluetooth",
     ready: "Conectado", pairing: "Emparejando", missing: "Sin USB", old: "Actualizar firmware",
-    unknown: "Sin respuesta", loading: "Comprobando…", toggle: "Bluetooth"
+    unknown: "Sin respuesta", loading: "Comprobando…", toggle: "Bluetooth", stuck: "USB bloqueado",
+    replug: "La placa tiene corriente pero su USB no responde. Desenchúfala y vuelve a enchufarla.",
+    reconnect: "Reconectar", reconnecting: "Reconectando…", reconnected: "Placas reiniciadas. El Bluetooth vuelve en unos segundos.",
+    reconnectHint: "Reinicia las dos placas por USB"
   };
   const roles = ["mouse", "keyboard"];
   const controls = {};
@@ -22,11 +28,12 @@ export function mountInputControls(container, { english = false, onChange = () =
   function render(role, status, error = "") {
     const c = controls[role];
     c.status = status;
-    const state = !status ? "unknown" : !status.usb ? "missing" : status.enabled === false ? "off" :
+    const state = !status ? "unknown" : status.stuck ? "stuck" : !status.usb ? "missing" : status.enabled === false ? "off" :
       status.paired ? "ready" : status.connected ? "pairing" : "waiting";
     c.button.dataset.state = state;
     c.label.textContent = language[state];
-    c.button.title = error || (status?.usb && typeof status.enabled !== "boolean" ? language.old : language[role] + " Bluetooth");
+    c.button.title = error || (state === "stuck" ? language.replug :
+      status?.usb && typeof status.enabled !== "boolean" ? language.old : language[role] + " Bluetooth");
     c.button.setAttribute("aria-checked", String(status?.enabled === true));
     c.button.disabled = c.writing || typeof status?.enabled !== "boolean";
     onChange(role, status, error);
@@ -89,6 +96,27 @@ export function mountInputControls(container, { english = false, onChange = () =
       apply(null, error.message);
     } finally { reading = false; }
   }
+  // One button for every board: it restarts the ones that answer and says what the others need.
+  const reconnect = document.createElement("button");
+  reconnect.type = "button";
+  reconnect.className = "btn ghost hid-reconnect";
+  reconnect.textContent = language.reconnect;
+  reconnect.title = language.reconnectHint;
+  const outcome = document.createElement("small");
+  outcome.className = "hid-outcome";
+  outcome.setAttribute("role", "status");
+  container.append(reconnect, outcome);
+  reconnect.onclick = async () => {
+    reconnect.disabled = true;
+    outcome.textContent = language.reconnecting;
+    const failures = [];
+    for (const role of roles) {
+      try { await post("/api/input/" + role + "/restart", {}); } catch (error) { failures.push(language[role] + ": " + error.message); }
+    }
+    outcome.textContent = failures.length ? failures.join(" ") : language.reconnected;
+    reconnect.disabled = false;
+    window.setTimeout(() => { refresh(); if (!failures.length) outcome.textContent = ""; }, 5000);
+  };
   document.addEventListener("visibilitychange", refresh);
   window.setInterval(refresh, 5000);
   refresh();

@@ -1,6 +1,7 @@
 .hid-bar { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: .45rem; padding: .35rem 1rem; border-bottom: 1px solid var(--hoard-border); }
 .hid-bar a { margin-inline-start: auto; }
 .hid-switch { gap: .45rem; }
+.hid-switch[data-state=stuck] small, .hid-outcome { color: var(--hoard-warning); }
 .hid-switch small { color: var(--hoard-text-muted); }
 .hid-switch:disabled { opacity: .8; }
 .hid-track { display: inline-flex; align-items: center; width: 1.65rem; height: .95rem; border: 1px solid var(--hoard-text-muted); border-radius: 1rem; padding: 2px; }

@@ -1,6 +1,7 @@
 """Identify the keyboard bridge by its USB profile and firmware handshake."""
 import json
 import logging
+import sys
 from contextlib import ExitStack, nullcontext
 from itertools import count
 from threading import Lock
@@ -17,7 +18,8 @@ log = logging.getLogger("baird.input")
 _lock = Lock()
 _ids = count(1)
 _seen = {}
-_WATCHED = ("usb", "port", "error", "firmware", "enabled", "connected", "paired", "drops", "faults", "fault", "reset")
+_WATCHED = ("usb", "stuck", "port", "error", "firmware", "enabled", "connected", "paired", "drops", "faults", "fault",
+            "reset", "usb_resets")
 
 
 class _Retry(Exception):
@@ -95,6 +97,40 @@ def _scan(opened, serial, list_ports):
     return found, silent
 
 
+def _usb_failures():
+    """How many USB devices Windows has detected and could not identify: powered, but not answering."""
+    if sys.platform != "win32":
+        return 0
+    import ctypes
+    from ctypes import wintypes
+
+    class Info(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("ClassGuid", ctypes.c_byte * 16), ("DevInst", wintypes.DWORD),
+                    ("Reserved", ctypes.c_void_p)]
+
+    api = ctypes.WinDLL("setupapi")
+    api.SetupDiGetClassDevsW.restype = ctypes.c_void_p
+    api.SetupDiGetClassDevsW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR, wintypes.HWND, wintypes.DWORD]
+    api.SetupDiEnumDeviceInfo.argtypes = [ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(Info)]
+    api.SetupDiGetDeviceInstanceIdW.argtypes = [ctypes.c_void_p, ctypes.POINTER(Info), wintypes.LPWSTR, wintypes.DWORD,
+                                                ctypes.POINTER(wintypes.DWORD)]
+    api.SetupDiDestroyDeviceInfoList.argtypes = [ctypes.c_void_p]
+    devices = api.SetupDiGetClassDevsW(None, "USB", None, 0x02 | 0x04)  # Present devices of every class.
+    if devices in (None, ctypes.c_void_p(-1).value):
+        return 0
+    try:
+        failures = index = 0
+        info = Info(cbSize=ctypes.sizeof(Info))
+        name = ctypes.create_unicode_buffer(256)
+        while api.SetupDiEnumDeviceInfo(devices, index, ctypes.byref(info)):
+            index += 1
+            if api.SetupDiGetDeviceInstanceIdW(devices, ctypes.byref(info), name, 256, None):
+                failures += name.value.upper().startswith("USB\\VID_0000&PID_000")
+        return failures
+    finally:
+        api.SetupDiDestroyDeviceInfoList(devices)
+
+
 def _states(found, silent):
     result = {}
     for role, expected in ROLES.items():
@@ -108,6 +144,14 @@ def _states(found, silent):
             result[role] = {"error": "Una placa USB no responde."}
         else:
             result[role] = {"usb": False, "paired": False}
+    missing = [state for state in result.values() if state.get("usb") is False]
+    try:
+        if missing and _usb_failures():
+            # A board with power whose USB port does not answer looks unplugged to the serial scan.
+            for state in missing:
+                state["stuck"] = True
+    except OSError:
+        pass
     return result
 
 
@@ -173,6 +217,9 @@ def _serve(protocol, packet, found, silent, dispatch_guard, deadline):
                 raise _Retry()  # A board that is restarting answers again within seconds.
             raise BairdError("unavailable", "Una placa USB no responde.")
         if packet is not None:
+            if _states(found, silent)[next(role for role in ROLES if ROLES[role] == protocol)].get("stuck"):
+                raise BairdError("no_device", "La placa tiene corriente pero su USB no responde. Desenchúfala y "
+                                              "vuelve a enchufarla.")
             raise BairdError("no_device", "Conecta la placa correspondiente por USB al PC de Baird.")
         return {"usb": False, "paired": False}
     port, status, device = matches[0]

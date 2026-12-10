@@ -50,6 +50,7 @@ def fresh_link(monkeypatch):
     monkeypatch.setattr(link, "_seen", {})
     monkeypatch.setattr(link, "LINK_WAIT_S", 0)
     monkeypatch.setattr(link, "sleep", lambda seconds: None)
+    monkeypatch.setattr(link, "_usb_failures", lambda: 0)
 
 
 def connect(monkeypatch, replies):
@@ -229,3 +230,17 @@ def test_restart_needs_firmware_that_knows_it(monkeypatch):
     connect(monkeypatch, [status, {"error": "protocol"}])
     with pytest.raises(BairdError, match="firmware"):
         restart_input("mouse")
+
+
+def test_powered_board_whose_usb_does_not_answer_is_reported_as_stuck(monkeypatch):
+    monkeypatch.setattr(list_ports, "comports", lambda: [])
+    monkeypatch.setattr(link, "_usb_failures", lambda: 2)
+    assert input_status() == {"mouse": {"usb": False, "paired": False, "stuck": True},
+                              "keyboard": {"usb": False, "paired": False, "stuck": True}}
+    with pytest.raises(BairdError, match="tiene corriente"):
+        mouse_request("move", 0, 0)
+    with pytest.raises(BairdError, match="tiene corriente"):
+        restart_input("keyboard")
+    connect(monkeypatch, [{"protocol": PROTOCOL, "paired": True}])
+    states = input_status()
+    assert "stuck" not in states["keyboard"] and states["mouse"]["stuck"] is True

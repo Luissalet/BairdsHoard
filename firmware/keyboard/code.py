@@ -8,7 +8,7 @@ import supervisor
 import time
 import usb_cdc
 
-FIRMWARE = 2
+FIRMWARE = 3
 # Files copied to the volume take effect on the next restart, never in the middle of a session.
 supervisor.runtime.autoreload = False
 # An error that escapes everything below restarts the program instead of ending it.
@@ -30,6 +30,7 @@ READVERTISE_MS = 120000  # An advertisement nobody answers is started again.
 PAIRING_MS = 60000  # An unpaired peer may hold the link this long.
 SETTLE_MS = 1500  # The host reads the services again after every reconnection.
 SEND_ATTEMPTS = 3
+USB_WAITS = (60, 120, 300, 900, 3600)  # Seconds without USB before each restart of the board.
 
 
 def ms():
@@ -91,6 +92,53 @@ def feed():
     if dog is not None:
         dog.feed()
 
+
+# USB is the only way back to the host. Its port can stay down after the host restarts while
+# the board keeps its power, so a board without USB restarts itself, waiting longer each time.
+usb_tries = 0
+usb_resets = 0
+try:
+    mark = bytes(microcontroller.nvm[112:115])
+    if mark[:1] == b"U":
+        usb_tries, usb_resets = mark[1], mark[2]
+except Exception:
+    pass
+usb_down_at = started
+usb_up_at = None
+
+
+def watch_usb(now):
+    global usb_tries, usb_resets, usb_down_at, usb_up_at
+    if supervisor.runtime.usb_connected:
+        usb_down_at = None
+        if usb_up_at is None:
+            usb_up_at = now
+        elif usb_tries and now - usb_up_at > 10000:
+            usb_tries = 0
+            mark_usb()
+        return
+    usb_up_at = None
+    if usb_down_at is None:
+        usb_down_at = now
+    elif now - usb_down_at > USB_WAITS[min(usb_tries, len(USB_WAITS) - 1)] * 1000:
+        if usb_tries < len(USB_WAITS):  # Later restarts repeat the longest wait without another write.
+            usb_tries += 1
+            usb_resets = min(usb_resets + 1, 250)
+            mark_usb()
+        microcontroller.reset()
+
+
+def mark_usb():
+    try:
+        microcontroller.nvm[112:115] = b"U" + bytes((usb_tries, usb_resets))
+    except Exception:
+        pass
+
+
+while not supervisor.runtime.usb_connected:
+    feed()
+    watch_usb(ms())
+    time.sleep(0.2)
 
 radio = BLERadio()
 radio.name = NAME
@@ -208,11 +256,12 @@ def status():
             "ready": paired and paired_at is not None and now - paired_at >= SETTLE_MS,
             "connected": radio.connected, "advertising": radio.advertising, "uptime_s": (now - started) // 1000,
             "links": links, "drops": drops, "faults": faults, "fault": fault, "reset": RESET,
+            "usb_resets": usb_resets,
             "watchdog": dog is not None}
 
 
 def handle(packet):
-    global enabled, pending, faults, fault
+    global enabled, pending, faults, fault, usb_resets
     op = packet.get("op")
     if op == "status":
         return status()
@@ -228,7 +277,7 @@ def handle(packet):
         care(ms())
         return status()
     if op == "restart":
-        pending = "reload"
+        pending = "reset" if packet.get("mode") == "reset" else "reload"
         return {"restarting": pending}
     if op == "fault":
         # Maintenance check of the recovery path.
@@ -238,6 +287,8 @@ def handle(packet):
         microcontroller.nvm[4:9] = b"\xff" * 5
         faults = 0
         fault = ""
+        usb_resets = 0
+        mark_usb()
         return status()
     if not enabled:
         return {"error": "disabled"}
@@ -303,6 +354,8 @@ def act():
     time.sleep(0.1)  # The reply leaves first.
     if kind == "reload":
         supervisor.reload()
+    elif kind == "reset":
+        microcontroller.reset()
     else:
         raise RuntimeError("requested fault")
 
@@ -316,6 +369,7 @@ def serve():
         now = ms()
         if now >= care_at:
             care_at = now + 100
+            watch_usb(now)
             try:
                 care(now)
             except Exception as error:
