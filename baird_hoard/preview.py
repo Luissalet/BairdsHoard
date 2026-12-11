@@ -79,6 +79,16 @@ class Picture:
         path.write_bytes(memoryview(data))
 
 
+class Still:
+    """Keep the same transport bytes for both encoders until a single look finishes."""
+
+    def __init__(self, data: bytes, frames: int):
+        self.data, self.frames = data, frames
+        self.frame = decode(data, frames)
+        # If the CLI has to use frame zero, the OCR must follow that choice too.
+        self.index = max(0, frames - 2) if self.frame is not None else None
+
+
 def snapshot_png(path: Path) -> Picture | None:
     """Only for the app's freshly encoded PNG, before publishing it in the library."""
     import cv2

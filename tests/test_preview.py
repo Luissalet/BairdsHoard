@@ -1,4 +1,6 @@
 """The low-latency path must return the same live picture and respect capture permissions."""
+import base64
+import subprocess
 from contextlib import nullcontext
 from types import SimpleNamespace
 
@@ -7,7 +9,8 @@ import numpy as np
 import pytest
 
 from baird_hoard import preview
-from baird_hoard.copilot import changed, spread
+from baird_hoard.config import DEFAULT_COPILOT
+from baird_hoard.copilot import Copilot, changed, spread
 from baird_hoard.errors import BairdError
 from baird_hoard.media import Library
 from baird_hoard.tsbuf import TsBuffer
@@ -35,7 +38,7 @@ def pixels(jpeg):
 
 
 def test_native_preview_matches_external_image_and_avoids_processes(library, monkeypatch):
-    assert library.live_picture() is not None
+    assert library.live_picture().frame is not None
     region = {"x": .25, "y": .25, "w": .5, "h": .5, "unit": "fraction"}
     with monkeypatch.context() as m:
         m.setattr(library, "_run", lambda *a, **k: pytest.fail("unexpected process"))
@@ -50,6 +53,39 @@ def test_native_preview_matches_external_image_and_avoids_processes(library, mon
     fallback, fw, fh = library.grab_jpeg(region)
     assert (fw, fh) == (w, h)
     assert cv2.absdiff(pixels(fast), pixels(fallback)).mean() < 9
+
+
+@pytest.mark.parametrize("fmt", ["yuv444p", "yuv420p"])
+def test_ocr_and_jpeg_share_one_read_even_on_decoder_or_encoder_fallback(library, monkeypatch, tmp_path, fmt):
+    def signal(color):
+        data = subprocess.check_output([
+            FFMPEG, "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
+            f"color={color}:s=320x180:r=8:d=1,format={fmt}", "-c:v", "libx264",
+            "-preset", "ultrafast", "-f", "mpegts", "pipe:1"])
+        buf = TsBuffer()
+        buf.feed(data)
+        return buf.latest()
+
+    red, blue = signal("red"), signal("blue")
+    reads, ocr = [], []
+
+    def latest():
+        reads.append(1)
+        return red if len(reads) == 1 else blue
+
+    def read(path, lang):
+        ocr.append(pixels(path.read_bytes()))
+        return {"w": 640, "h": 360, "lines": []}
+
+    assert (preview.decode(*red) is None) == (fmt == "yuv444p")
+    monkeypatch.setattr(library.buffer, "latest", latest)
+    monkeypatch.setattr(preview.Picture, "jpeg", lambda *args: None)
+    cp = Copilot(engine=library.engine, library=library, settings={"copilot": dict(DEFAULT_COPILOT)},
+                 reader=SimpleNamespace(read=read), ffmpeg=None, work_dir=tmp_path, background=False)
+    out = cp.look(text=True)
+    jpeg = pixels(base64.b64decode(out["_image"]["data"]))
+    assert len(reads) == 1 and len(ocr) == 1
+    assert jpeg[0, 0, 2] > 240 and ocr[0][0, 0, 2] > 240
 
 
 def test_preview_does_not_read_old_picture_after_reset_or_fresh_timeout(library, monkeypatch):

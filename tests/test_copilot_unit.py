@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextlib
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -191,17 +192,17 @@ class Engine:
 
 class Library:
     def live_picture(self):
-        return None
+        return SimpleNamespace(frame=None)
 
     def input_size(self):
         return W, H
 
-    def grab_file(self, region, dest, *, scale: float = 1.0):
+    def grab_file(self, region, dest, *, scale: float = 1.0, still=None):
         dest.write_bytes(b"BM")
         self.scale = scale
         return dest
 
-    def grab_jpeg(self, region, max_side=1024, quality=4):
+    def grab_jpeg(self, region, max_side=1024, quality=4, *, still=None):
         return b"\xff\xd8fake", max_side, round(max_side * H / W)
 
 
@@ -745,7 +746,7 @@ def test_ocr_reuses_only_identical_pixels_in_the_same_language_and_source(rig, m
     from baird_hoard.preview import Picture
 
     frame = Picture(np.zeros((12, 16, 3), np.uint8))
-    monkeypatch.setattr(rig.library, "live_picture", lambda: frame)
+    monkeypatch.setattr(rig.library, "live_picture", lambda: SimpleNamespace(frame=frame))
     rig.library.scale = 2
     assert rig.texts() == rig.texts()
     assert rig.reader.reads == 1

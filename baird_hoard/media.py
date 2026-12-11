@@ -372,19 +372,20 @@ class Library:
                 return proc.stdout
         raise BairdError("failed", "Could not decode the picture.")
 
-    def grab_file(self, region: Optional[dict[str, Any]], dest: Path, *, scale: float = 1.0) -> Path:
+    def grab_file(self, region: Optional[dict[str, Any]], dest: Path, *, scale: float = 1.0,
+                  still: preview.Still | None = None) -> Path:
         """The newest picture (or ``region``) as a PNG at ``dest`` (a BMP when ``dest`` ends in ``.bmp``: quicker to
         write), outside the library (OCR input). ``scale`` enlarges it first: small text reads better at twice the size."""
         ff = self._need_ffmpeg()
         local = self.engine.local_source()
         self.engine.require_local_policy(local)
-        data, frames = self.buffer.latest()
+        data, frames = (still.data, still.frames) if still else self.buffer.latest()
         if not data:
             raise BairdError("no_signal", "No picture has arrived yet.")
         region = parse_region(region, self.input_size())
         grow = f",scale=iw*{scale:g}:ih*{scale:g}:flags=lanczos" if scale != 1 else ""
         codec = "bmp" if dest.suffix.lower() == ".bmp" else "png"
-        for index in (max(0, frames - 2), 0):
+        for index in ((still.index,) if still and still.index is not None else (max(0, frames - 2), 0)):
             vf = f"select=eq(n\\,{index})" + ("," + crop_filter(region) if region else "") + grow
             proc = self._run([ff, "-hide_banner", "-loglevel", "error", "-y", "-f", "mpegts", "-i", "pipe:0", "-an", "-vf", vf,
                               "-fps_mode", "passthrough", "-frames:v", "1", "-c:v", codec, str(dest)], data=data, timeout=20)
@@ -397,48 +398,48 @@ class Library:
                 return dest
         raise BairdError("failed", "Could not decode the picture.")
 
-    def live_picture(self) -> preview.Picture | None:
-        """One native-resolution frame for local OCR and its optional companion JPEG."""
+    def live_picture(self) -> preview.Still:
+        """One source snapshot for local OCR and its optional companion JPEG."""
         local = self.engine.local_source()
         self.engine.require_local_policy(local)
-        frame = preview.decode(*self.buffer.latest())
+        still = preview.Still(*self.buffer.latest())
         self.engine.require_local_policy(local)
-        return frame
+        return still
 
     def grab_jpeg(self, region: Optional[dict[str, Any]] = None, max_side: int = 1024, quality: int = 4,
-                  *, fresh: bool = False, picture: preview.Picture | None = None) -> tuple[bytes, int, int]:
+                  *, fresh: bool = False, still: preview.Still | None = None) -> tuple[bytes, int, int]:
         """The newest picture (or ``region``) as JPEG bytes no larger than ``max_side``, with its width and height.
         Nothing is written to disk or to the library: this is what a guiding assistant looks at."""
         ff = self._need_ffmpeg()
         local = self.engine.local_source()
         self.engine.require_local_policy(local)
         region = parse_region(region, self.input_size())
-        if fresh or picture is None:
+        if fresh or still is None:
             data, frames = self.buffer.next_still(timeout=2.0) if fresh else self.buffer.latest()
-            if not data:
-                raise BairdError("no_signal", "No picture has arrived yet.")
-            frame = preview.decode(data, frames)
-        else:
-            frame = picture
+            still = preview.Still(data, frames)
+        if not still.data:
+            raise BairdError("no_signal", "No picture has arrived yet.")
+        frame = still.frame
         cropped = frame.crop(region) if frame else None
         if cropped is not None:
             rendered = cropped.jpeg(max_side, quality)
             if rendered:
                 self.engine.require_local_policy(local)
                 return rendered
-        if picture is not None and not fresh:
-            data, frames = self.buffer.latest()
         fit = f"scale='min({int(max_side)},iw)':'min({int(max_side)},ih)':force_original_aspect_ratio=decrease"
-        latest = max(0, frames - 2)
+        latest = max(0, still.frames - 2)
         for index in ((latest,) if fresh else (latest, 0)):
             vf = f"select=eq(n\\,{index})" + ("," + crop_filter(region) if region else "") + "," + fit
             proc = self._run([ff, "-hide_banner", "-loglevel", "error", "-f", "mpegts", "-i", "pipe:0", "-an", "-vf", vf,
                               "-fps_mode", "passthrough", "-frames:v", "1", "-q:v", str(int(quality)), "-f", "image2", "-c:v", "mjpeg",
-                              "pipe:1"], data=data, timeout=20)
+                              "pipe:1"], data=still.data, timeout=20)
             if proc.returncode == 0 and proc.stdout:
                 width, height = jpeg_size(proc.stdout)
                 if width and height:
                     self.engine.require_local_policy(local)
+                    if still.index != index:
+                        still.frame = None
+                    still.index = index
                     return proc.stdout, width, height
         raise BairdError("failed", "Could not decode the picture.")
 

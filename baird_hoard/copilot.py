@@ -755,12 +755,12 @@ class Copilot:
             picture = self.library.input_size()
             with self._cond:
                 epoch = self._ocr_epoch
-            frame = self.library.live_picture() if text and image else None
-            if frame is not None:
-                jpeg, width, height = self.library.grab_jpeg(crop, side, picture=frame)
+            still = self.library.live_picture() if text and (image or picture is None) else None
+            if still is not None:
+                jpeg, width, height = self.library.grab_jpeg(crop, side, still=still)
             else:
-                jpeg, width, height = (self.library.grab_jpeg(crop, side) if image or picture is None else (b"", 0, 0))
-            lines = self._read_text(frame, epoch) if text else None
+                jpeg, width, height = self.library.grab_jpeg(crop, side) if image or picture is None else (b"", 0, 0)
+            lines = self._read_text(still, epoch) if text else None
         if not image and picture is not None:
             scale = min(1.0, side / max(picture[0] * view[2], picture[1] * view[3]))
             width, height = max(1, round(picture[0] * view[2] * scale)), max(1, round(picture[1] * view[3] * scale))
@@ -1122,7 +1122,7 @@ class Copilot:
 
     # ------------------------------------------------------------------ reading the screen
 
-    def _read_text(self, frame=None, epoch=None) -> Optional[dict[str, Any]]:
+    def _read_text(self, still=None, epoch=None) -> Optional[dict[str, Any]]:
         """Every text on the picture now (``{"w", "h", "lines"}`` in picture pixels), or ``None`` when it cannot be
         read; the reason stays in ``text_error``. About half a second: never call it with the lock held."""
         path = self.work_dir / f"copilot-{uuid.uuid4().hex[:10]}.bmp"
@@ -1134,8 +1134,9 @@ class Copilot:
             if epoch is None:
                 with self._cond:
                     epoch = self._ocr_epoch
-            if frame is None:
-                frame = self.library.live_picture()
+            if still is None:
+                still = self.library.live_picture()
+            frame = still.frame
             if frame is not None:
                 key = (frame.digest(), lang, scale)
                 with self._cond:
@@ -1144,7 +1145,7 @@ class Copilot:
                         return self._ocr_cache[1]
                 frame.write_ocr(path, scale)
             else:
-                self.library.grab_file(None, path, scale=scale)
+                self.library.grab_file(None, path, scale=scale, still=still)
             result = scaled(self.reader.read(path, lang), scale)
             with self._cond:
                 if epoch != self._ocr_epoch:
