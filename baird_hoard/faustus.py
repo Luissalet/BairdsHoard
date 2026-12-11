@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import mimetypes
 import os
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any, Optional
 
@@ -74,6 +75,9 @@ def find_faustus(candidates: Optional[list[str]] = None, client: Optional[httpx.
 
 
 def _check(resp: httpx.Response, what: str) -> Any:
+    if resp.status_code == 429:
+        raise BairdError("rate_limited", "Faustus ha recibido demasiadas solicitudes.",
+                         "Espera un minuto y vuelve a intentarlo.", status=429)
     if resp.status_code >= 400:
         detail = ""
         try:
@@ -88,13 +92,16 @@ def _check(resp: httpx.Response, what: str) -> Any:
         return {}
 
 
-def send_file(path: Path, message: str = "", *, name: str = "", client: Optional[httpx.Client] = None,
+def send_file(path: Path, message: str = "", *, name: str = "", additional: tuple[Path, ...] = (),
+              client: Optional[httpx.Client] = None,
               base_url: Optional[str] = None) -> dict[str, Any]:
-    """Open a Faustus chat with ``path`` attached. Returns ``{session_id, url, faustus, file_id}``."""
-    size = path.stat().st_size
-    if size > MAX_UPLOAD:
-        raise BairdError("invalid", f"{path.name} is {size // 1_000_000} MB; Faustus takes files up to {MAX_UPLOAD // 1_000_000} MB.",
-                         "Make a light copy of the video first.")
+    """Prepare a single draft with the given attachments, in order."""
+    paths = (path, *additional)
+    for item in paths:
+        size = item.stat().st_size
+        if size > MAX_UPLOAD:
+            raise BairdError("invalid", f"{item.name} is {size // 1_000_000} MB; Faustus takes files up to {MAX_UPLOAD // 1_000_000} MB.",
+                             "Make a light copy of the video first.")
     own = client is None
     client = client or httpx.Client(trust_env=False, timeout=120.0)
     try:
@@ -116,17 +123,20 @@ def send_file(path: Path, message: str = "", *, name: str = "", client: Optional
             session_id = str(made.get("id") or "")
         if not session_id:
             raise BairdError("failed", "Faustus did not return the id of the new chat.")
-        mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-        with path.open("rb") as fh:
+        with ExitStack() as stack:
+            parts = []
+            for item in paths:
+                mime = mimetypes.guess_type(item.name)[0] or "application/octet-stream"
+                parts.append(("files", (item.name, stack.enter_context(item.open("rb")), mime)))
             up = _check(client.post(base + "/api/upload", headers=headers, data={"session_id": session_id},
-                                    files={"files": (path.name, fh, mime)}, timeout=600), "the file")
+                                    files=parts, timeout=600), "the files")
         files = up.get("files") or []
-        if not files:
-            raise BairdError("failed", "Faustus stored no file.")
-        file_id = str(files[0].get("id") or "")
+        ids = [str(file.get("id") or "") for file in files]
+        if len(ids) != len(paths) or not all(ids):
+            raise BairdError("failed", "Faustus did not return all the attachment IDs.")
         _check(client.put(base + f"/api/sessions/{session_id}/draft", headers=headers, timeout=30,
-                          json={"text": message, "attachment_ids": [file_id]}), "the message box")
-        return {"session_id": session_id, "file_id": file_id, "faustus": base, "url": f"{base}/studio?s={session_id}",
+                          json={"text": message, "attachment_ids": ids}), "the message box")
+        return {"session_id": session_id, "file_id": ids[0], "file_ids": ids, "faustus": base, "url": f"{base}/studio?s={session_id}",
                 "file": path.name, "title": title}
     except httpx.HTTPError as exc:
         raise BairdError("unavailable", f"Faustus did not answer: {type(exc).__name__}.", "Check that Faustus is running.") from exc

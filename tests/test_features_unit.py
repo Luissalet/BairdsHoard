@@ -326,7 +326,7 @@ class FakeFaustus:
                 if self.path == "/api/session":
                     return self._send(200, {"id": "sess-2"})
                 if self.path == "/api/upload":
-                    return self._send(200, {"files": [{"id": "file-9", "name": "x"}]})
+                    return self._send(200, {"files": owner.uploads})
                 self._send(404, {})
 
             def do_PUT(self):
@@ -337,6 +337,7 @@ class FakeFaustus:
                 pass
 
         self.conversation_code = 200
+        self.uploads = [{"id": "file-9", "name": "x"}]
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), H)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
@@ -364,6 +365,63 @@ def test_send_file_creates_chat_uploads_and_fills_the_draft(tmp_path, fake_faust
     assert b'filename="Captura 1.png"' in upload and b"sess-1" in upload and b"\x89PNG-data" in upload
     assert json.loads(fake_faustus.calls[2][2]) == {"text": "mira esto", "attachment_ids": ["file-9"]}
     assert json.loads(fake_faustus.calls[0][2])["context"]["origin"]["app_id"] == "baird"
+
+
+def test_replay_draft_orders_frames_and_reuses_identical_pictures(tmp_path, fake_faustus, monkeypatch):
+    from types import SimpleNamespace
+    from baird_hoard import faustus
+    from baird_hoard.agent_tools import SendArgs, send_to_faustus
+
+    monkeypatch.setattr(faustus, "faustus_candidates", lambda: [fake_faustus.url])
+    fake_faustus.uploads = [{"id": "first"}, {"id": "second"}]
+    source = tmp_path / "Vídeo #2.mp4"
+    source.write_bytes(b"whole movie")
+    lib = SimpleNamespace(path_of=lambda name: source,
+                          frame_jpeg=lambda path, max_side, at_seconds: b"one" if at_seconds != 2.5 else b"two")
+    result = send_to_faustus(SimpleNamespace(library=lib),
+                             SendArgs(name=source.name, moments=[4, 2.5, 0, 2.5], message="¿Qué cambió?"))
+    assert result["moments"] == [0, 2.5, 4]
+    assert result["file_ids"] == ["first", "second"]
+    upload, draft = fake_faustus.calls[-2:]
+    assert upload[2].index(b"Fotograma-0s.jpg") < upload[2].index(b"Fotograma-2.5s.jpg")
+    assert upload[2].count(b"image/jpeg") == 2 and b"whole movie" not in upload[2]
+    assert json.loads(draft[2]) == {"attachment_ids": ["first", "second"],
+        "text": "¿Qué cambió?\n\nVídeo #2.mp4\n0 s → imagen 1\n2.5 s → imagen 2\n4 s → imagen 1"}
+
+
+def test_replay_respects_the_upload_window_before_creating_a_chat(tmp_path, fake_faustus, monkeypatch):
+    from types import SimpleNamespace
+    from pydantic import ValidationError
+    from baird_hoard import faustus
+    from baird_hoard.agent_tools import SendArgs, send_to_faustus
+
+    monkeypatch.setattr(faustus, "faustus_candidates", lambda: [fake_faustus.url])
+    lib = SimpleNamespace(path_of=lambda name: tmp_path / name,
+                          frame_jpeg=lambda path, max_side, at_seconds: str(at_seconds).encode())
+    with pytest.raises(ValidationError):
+        SendArgs(name="clip.mp4", moments=list(range(61)))
+    assert not fake_faustus.calls
+    fake_faustus.uploads = [{"id": str(i)} for i in range(60)]
+    args = SendArgs(name="clip.mp4", moments=list(range(60)))
+    result = send_to_faustus(SimpleNamespace(library=lib), args)
+    assert len(result["file_ids"]) == fake_faustus.calls[-2][2].count(b"image/jpeg") == 60
+
+
+def test_upload_rate_limit_provides_a_retry_hint():
+    from baird_hoard import faustus
+    with pytest.raises(BairdError) as error:
+        faustus._check(httpx.Response(429), "the files")
+    assert error.value.status == 429 and "minuto" in error.value.hint
+
+
+def test_partial_upload_does_not_publish_a_misleading_draft(tmp_path, fake_faustus):
+    from baird_hoard import faustus
+    one, two = tmp_path / "one.jpg", tmp_path / "two.jpg"
+    one.write_bytes(b"one")
+    two.write_bytes(b"two")
+    with pytest.raises(BairdError, match="attachment IDs"):
+        faustus.send_file(one, additional=(two,), base_url=fake_faustus.url)
+    assert not any(m == "PUT" for m, _, _ in fake_faustus.calls)
 
 
 def test_send_file_falls_back_to_a_plain_session(tmp_path, fake_faustus):

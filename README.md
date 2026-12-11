@@ -21,6 +21,7 @@ Baird's Hoard turns an HDMI capture device into a tool for working with another 
 | **Enhance** | Optional GPU chain between the signal and what you see and save, one switch per effect: noise reduction, upscaling (×1.5, ×2, ×3), sharpening, frame-rate interpolation (blend for the live view, motion-compensated for saved files) and HDR10 for saved files. Clips and recordings come from the enhanced picture while it is on; screenshots and `screen_look` stay the original. The effects run on Vulkan (libplacebo, `nlmeans_vulkan`) and NVENC on one chosen GPU, with CPU fallbacks; **Measure cost** reports the milliseconds each effect adds per frame and whether the chain keeps up in real time. A saved video gets an enhanced "(mejorado)" copy from its card. |
 | **Screenshot** (`C`) | The exact current frame as PNG (or JPG), saved in a tenth of a second. |
 | **Last seconds** (`B`) | The last 30 s (configurable, up to the memory window) saved as MP4 instantly: the app keeps the recent past in memory, cut on key frames. |
+| **Replay** (`Shift+B`) | **Repasar** saves and opens the recent clip while the live view keeps running. You can also replay a saved video and jump to search hits. Mark individual times or the beginning, middle and end. Use the thumbnails to revisit or remove moments, then prepare a Faustus draft with your question, selected pictures and timestamps. |
 | **Transcribe** | Record a document while scrolling, or transcribe a saved MP4 from Recents. Windows OCR saves text and images during capture. With local UnlimitedOCR configured, automatic reading handles code, documents, and diagrams. Visible file paths and editor line numbers let the report assemble per-file text, mark gaps, and link ranges to their original frames. Download a single file or a ZIP with a timestamp index. Review individual views to compare and edit the text. Live feedback flags skipped numbered lines, loss of legibility and fast scrolling, and clears a gap once you recover it. |
 | **Record** (`R`) | Choose video with sound, **Solo cambios de pantalla** (change only), or one image every 1, 2, 5 or 10 seconds. Change mode keeps a frame only when the picture changes: each distinct screen is saved once and still spans (a held page, the Windows lock screen) collapse to one frame, independent of the source's pace — ideal for reviewing a document or a reader like Gargantua without the timing having to line up. Interval mode saves one image every N seconds. Both produce a silent MP4 (AV1 when SVT-AV1 is available, otherwise H.264) at the signal's resolution, and let you pause, resume and open the result in the library. |
 | **Recent files** | Every file appears at once in the side list: drag the card into a chat, a mail or a folder (inside the Hoard window this is a real file drag), or press **Copy** and paste with Ctrl+V. **Explorer** shows it, **Light** makes a 720p copy for chats with upload limits, **Delete** sends it to the Recycle Bin. Files removed outside Baird are cleared from the media index when the list refreshes. |
@@ -92,7 +93,7 @@ The Hub starts and stops the app from its tile and the plugin manifest `faustus-
 | Capture | `capture_status`, `screen_look`, `snapshot_save`, `clip_save`, `record_start`, `record_pause`, `record_resume`, `record_stop` |
 | Library | `media_list`, `media_look`, `media_light_copy`, `media_copy`, `media_reveal`, `media_rename`, `media_delete`, `jobs_list` |
 | Text | `media_search`, `media_ocr`, `ocr_reindex` |
-| Faustus | `send_to_faustus` accepts `at_seconds` from `media_search` → `moments[].seconds` to attach one video frame. Use 0 for the first frame. |
+| Faustus | `send_to_faustus` accepts either `at_seconds` for one frame or `moments` for up to 60 times in seconds. Use times from `media_search` and pass a question in `message`. Identical images are attached once with all their timestamps. |
 | Watch | `watch_list`, `watch_add`, `watch_update`, `watch_remove`, `watch_check`, `watch_events`, `hotkeys_status` |
 | Copilot | `copilot_show`, `copilot_wait`, `copilot_look`, `copilot_find`, `copilot_status`, `copilot_stop` |
 | Settings | `settings_get`, `settings_set` |
@@ -115,7 +116,7 @@ This app carries procedures from the skill library of the family's workspace for
 | `GET /api/media`, `GET /media/{name}`, `GET /api/thumb/{name}` | library, files, thumbnails |
 | `POST /api/media/{name}/copy` · `/reveal` · `/light` · `/rename`, `DELETE /api/media/{name}` | file actions |
 | `POST /api/snapshot` with `{"region": {x,y,w,h,unit}}` | zone screenshot |
-| `POST /api/media/{name}/annotate` · `/faustus` · `/ocr` | annotated copy (PNG data URL), send to Faustus (optional `at_seconds` for one frame), read text |
+| `POST /api/media/{name}/annotate` · `/faustus` · `/ocr` | annotated copy (PNG data URL), prepare a Faustus draft (whole file, `at_seconds` or `moments`), read text |
 | `GET /api/search?q=`, `GET /api/ocr/status`, `POST /api/ocr/reindex` | text search over screenshots |
 | `GET/POST /api/watch`, `PUT/DELETE /api/watch/{id}`, `POST /api/watch/{id}/check`, `GET /api/watch/events` | screen watch rules |
 | `GET /api/hotkeys` | global shortcut helper status |

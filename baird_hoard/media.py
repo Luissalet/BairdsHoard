@@ -266,6 +266,8 @@ class Library:
         args += ["-i", str(path), "-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "4", str(thumb)]
         proc = self._run(args, timeout=30)
         if proc.returncode != 0 or not thumb.is_file():
+            if not path.is_file():
+                raise BairdError("not_found", f"The file {name!r} was moved or deleted.")
             raise BairdError("failed", "Could not make a thumbnail.", proc.stderr.decode("utf-8", "replace")[-300:])
         return thumb
 

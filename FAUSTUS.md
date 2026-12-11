@@ -33,7 +33,8 @@ App id `baird`, service `bairds-hoard`, port 5232, MCP stdio bridge `mcp_server.
   `enhance_status.live.chain.skipped`. `enhance_benchmark` (source `demo`, `live` or a saved video) gives ms per frame of the baseline and of each
   effect and whether the whole chain fits the frame time. `media_enhance` writes "<name> (mejorado).mp4" as a background job (the original stays); with
   effects named it uses only those, with none it uses the saved ones.
-- Look at a saved file as an image (`media_look`; a video shows its first frame).
+- Review the recent past with **Repasar** (`Shift+B`) or `clip_save` followed by `media_look` with the clip name and
+  `at_seconds` (defaults to the first frame). Replaying a saved video does not interrupt the live player.
 - Settings (`settings_get` / `settings_set`): capture on/off, optional `capture_always_on`, device, audio input (HDMI/line), screenshot format, clip
   length, memory window, media folder, light-copy size and bitrate.
 - Capture only a zone: drag a rectangle over the live view (key `Z`) or pass `region` (`{x,y,w,h,unit}`, pixels or
@@ -42,7 +43,9 @@ App id `baird`, service `bairds-hoard`, port 5232, MCP stdio bridge `mcp_server.
   touched.
 - Send a file to a new Faustus draft (`send_to_faustus`, card button). Pass a video hit's `moments[].seconds` from
   `media_search` as `at_seconds` or click **Enviar fotograma** to attach only that JPEG frame (up to 3840 pixels
-  on the long side) and include the source name and time. Omit the time to attach the entire file. Faustus
+  on the long side) and include the source name and time. For a sequence, pass `moments` instead, e.g.
+  `{"name":"clip.mp4","moments":[0,1.5,4],"message":"What changed?"}`. The draft lists up to 60 times
+  in order, referencing identical JPEGs by the same attachment number. Omit both time options for the entire file. Faustus
   is found from `BAIRD_FAUSTUS_URL`, the Hub's placement, or this PC (7000, 7001).
 - Read the text of screenshots (OCR through Kafka and the Hub, in the background) and search by text
   (`media_search`, `media_ocr`, `ocr_reindex`, search bar). Needs the Hub and Kafka running; otherwise it retries.
