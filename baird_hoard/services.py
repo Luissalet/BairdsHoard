@@ -238,6 +238,8 @@ class Services:
 
     def start(self) -> None:
         if self.config.background:
+            from .preview import warm_up
+            warm_up()
             self.engine.settings_changed()
             self.ocr.start()
             self.recordings.resume()

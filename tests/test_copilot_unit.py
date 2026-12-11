@@ -190,6 +190,9 @@ class Engine:
 
 
 class Library:
+    def live_picture(self):
+        return None
+
     def input_size(self):
         return W, H
 
@@ -722,6 +725,40 @@ def test_pin_compare_crop_forget_and_revoke(rig, tmp_path, monkeypatch):
     with pytest.raises(BairdError, match="sesión"):
         rig.compare()
     assert not rig.state().get("reference")
+
+
+def test_conditional_look_reads_again_and_only_omits_matching_views(rig):
+    first = rig.look()
+    same = rig.look(if_changed_since=first["look"])
+    assert same["same_image"] and "_image" not in same
+    assert rig.look_image(same["look"]) == rig.look_image(first["look"])
+    # The fixture returns identical bytes even for different crops.
+    assert "_image" in rig.look(if_changed_since=same["look"], region=[10, 10, 100, 100])
+    rig.clear_looks()
+    assert "_image" in rig.look(if_changed_since=same["look"])
+    with pytest.raises(BairdError):
+        rig.look(image=False, if_changed_since=first["look"])
+
+
+def test_ocr_reuses_only_identical_pixels_in_the_same_language_and_source(rig, monkeypatch):
+    import numpy as np
+    from baird_hoard.preview import Picture
+
+    frame = Picture(np.zeros((12, 16, 3), np.uint8))
+    monkeypatch.setattr(rig.library, "live_picture", lambda: frame)
+    rig.library.scale = 2
+    assert rig.texts() == rig.texts()
+    assert rig.reader.reads == 1
+    frame.pixels[0, 0, 0] = 1
+    rig.texts()
+    rig.settings["copilot"]["ocr_lang"] = "es-ES"
+    rig.texts()
+    assert rig.reader.reads == 3
+    rig.clear_looks()
+    rig.texts()
+    assert rig.reader.reads == 4
+    rig.stop()
+    assert rig._ocr_cache is None
 
 
 def test_turned_off_means_no_assistant_draws(rig):

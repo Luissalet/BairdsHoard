@@ -14,6 +14,7 @@ Recycle Bin.
 
 from __future__ import annotations
 
+import base64
 import ctypes
 import hashlib
 import json
@@ -33,6 +34,7 @@ from tempfile import TemporaryDirectory
 from urllib.parse import quote
 from typing import Any, Callable, Optional
 
+from . import preview
 from .capture import CaptureEngine, LocalSource
 from .config import Config, Settings
 from .errors import BairdError
@@ -51,6 +53,10 @@ _BAD_NAME = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
 
 def _stamp() -> str:
     return datetime.now().strftime("%Y-%m-%d %H.%M.%S")
+
+
+def _model_jpeg(data: bytes) -> dict[str, str]:
+    return {"data": base64.b64encode(data).decode("ascii"), "mime": "image/jpeg"}
 
 
 class Library:
@@ -297,6 +303,16 @@ class Library:
             data, frames = self.buffer.latest()
             if not data:
                 raise BairdError("no_signal", "No picture has arrived yet.", "Wait a second and try again.")
+            if not save and model_max_side is not None:
+                frame = preview.decode(data, frames)
+                cropped = frame.crop(region) if frame else None
+                if cropped:
+                    image = cropped.jpeg(model_max_side, 3)
+                    if image:
+                        h, w = cropped.pixels.shape[:2]
+                        with publication, self.engine.media_publication(local):
+                            return {"name": None, "path": None, "width": w if region else inp.get("width"),
+                                    "height": h if region else inp.get("height"), "_image": _model_jpeg(image[0])}
             with TemporaryDirectory(prefix=".baird-capture-", dir=self.folder) as temp:
                 staged = Path(temp) / ("picture." + fmt)
                 enc = ["-c:v", "png"] if fmt == "png" else ["-q:v", "2"]
@@ -312,9 +328,18 @@ class Library:
                     last_err = proc.stderr.decode("utf-8", "replace")[-300:]
                 else:
                     raise BairdError("failed", "Could not decode the picture.", last_err)
-                size = self._probe(staged) if region else inp
-                size = {"width": size.get("width"), "height": size.get("height")}
-                image = self.image_for_model(staged, model_max_side) if model_max_side is not None else None
+                # Preserve the lossless original and reuse its pixels for the companion JPEG.
+                original = preview.snapshot_png(staged) if model_max_side is not None and fmt == "png" else None
+                if original and region:
+                    height, width = original.pixels.shape[:2]
+                    size = {"width": width, "height": height}
+                else:
+                    info = self._probe(staged) if region else inp
+                    size = {"width": info.get("width"), "height": info.get("height")}
+                image = None
+                if model_max_side is not None:
+                    rendered = original.jpeg(model_max_side, 3) if original else None
+                    image = _model_jpeg(rendered[0]) if rendered else self.image_for_model(staged, model_max_side)
                 if save:
                     desc = self._publish_capture(staged, local, prefix or ("Captura zona" if region else "Captura"),
                                                  origin=origin or ("zone" if region else "snapshot"),
@@ -372,17 +397,37 @@ class Library:
                 return dest
         raise BairdError("failed", "Could not decode the picture.")
 
+    def live_picture(self) -> preview.Picture | None:
+        """One native-resolution frame for local OCR and its optional companion JPEG."""
+        local = self.engine.local_source()
+        self.engine.require_local_policy(local)
+        frame = preview.decode(*self.buffer.latest())
+        self.engine.require_local_policy(local)
+        return frame
+
     def grab_jpeg(self, region: Optional[dict[str, Any]] = None, max_side: int = 1024, quality: int = 4,
-                  *, fresh: bool = False) -> tuple[bytes, int, int]:
+                  *, fresh: bool = False, picture: preview.Picture | None = None) -> tuple[bytes, int, int]:
         """The newest picture (or ``region``) as JPEG bytes no larger than ``max_side``, with its width and height.
         Nothing is written to disk or to the library: this is what a guiding assistant looks at."""
         ff = self._need_ffmpeg()
         local = self.engine.local_source()
         self.engine.require_local_policy(local)
-        data, frames = self.buffer.next_still(timeout=2.0) if fresh else self.buffer.latest()
-        if not data:
-            raise BairdError("no_signal", "No picture has arrived yet.")
         region = parse_region(region, self.input_size())
+        if fresh or picture is None:
+            data, frames = self.buffer.next_still(timeout=2.0) if fresh else self.buffer.latest()
+            if not data:
+                raise BairdError("no_signal", "No picture has arrived yet.")
+            frame = preview.decode(data, frames)
+        else:
+            frame = picture
+        cropped = frame.crop(region) if frame else None
+        if cropped is not None:
+            rendered = cropped.jpeg(max_side, quality)
+            if rendered:
+                self.engine.require_local_policy(local)
+                return rendered
+        if picture is not None and not fresh:
+            data, frames = self.buffer.latest()
         fit = f"scale='min({int(max_side)},iw)':'min({int(max_side)},ih)':force_original_aspect_ratio=decrease"
         latest = max(0, frames - 2)
         for index in ((latest,) if fresh else (latest, 0)):
@@ -604,9 +649,8 @@ class Library:
 
     def image_for_model(self, path: Path, max_side: int = 1568, *, at_seconds: float = 0) -> dict[str, str]:
         """A JPEG of ``path`` no larger than ``max_side`` (what an assistant sees), base64."""
-        import base64
         data = self.frame_jpeg(path, max_side, at_seconds=at_seconds or None)
-        return {"data": base64.b64encode(data).decode("ascii"), "mime": "image/jpeg"}
+        return _model_jpeg(data)
 
     def frame_jpeg(self, path: Path, max_side: int, *, at_seconds: float | None = None) -> bytes:
         """Decode a still image or the video frame visible at the requested playback time."""

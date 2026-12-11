@@ -33,6 +33,10 @@ App id `baird`, service `bairds-hoard`, port 5232, MCP stdio bridge `mcp_server.
   `enhance_status.live.chain.skipped`. `enhance_benchmark` (source `demo`, `live` or a saved video) gives ms per frame of the baseline and of each
   effect and whether the whole chain fits the frame time. `media_enhance` writes "<name> (mejorado).mp4" as a background job (the original stays); with
   effects named it uses only those, with none it uses the saved ones.
+- Reuse the MCP session. To check a screen again, call `copilot_look` with `if_changed_since` set to the last
+  `look` ID. A fresh, byte-identical JPEG at the same size and crop returns `same_image=true` and a new ID
+  without sending the image again. Use the newest ID next time. Keep `image=true` for this option.
+  Use `screen_look(save=false)` to view the source without creating a library file.
 - Pin a temporary view with `copilot_compare` and pass its `reference` back to compare a fresh image. A recent
   `copilot_look` image ID also works for the same crop. Mark coordinates stay relative to your last look. Use
   `text=true` to compare OCR lines or `expected` to check a whole line. Check the picture before reporting success.

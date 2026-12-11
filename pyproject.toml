@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = { file = "LICENSE" }
 authors = [{ name = "Luissalet" }]
-dependencies = ["fastapi>=0.115", "uvicorn[standard]>=0.30", "pydantic>=2.7", "httpx>=0.27", "mcp>=1.10,<2", "opencv-python-headless>=4.10,<5", "numpy>=1.26"]
+dependencies = ["fastapi>=0.115", "uvicorn[standard]>=0.30", "pydantic>=2.7", "httpx>=0.27", "mcp>=1.10,<2", "opencv-python-headless>=4.10,<5", "numpy>=1.26", "av>=14,<20"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]

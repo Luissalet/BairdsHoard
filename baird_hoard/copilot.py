@@ -73,21 +73,29 @@ ATTENTION = ("done", "help", "say", "stopped", "stalled", "anchor_missing", "jum
 NEEDS_EYES = ("done", "help", "say", "stalled", "anchor_missing", "jump")
 
 
+def _motion_mask(a: bytes, b: bytes, size: tuple[int, int]):
+    import cv2
+    import numpy as np
+
+    left = np.frombuffer(a, np.uint8).reshape(size[1], size[0])
+    right = np.frombuffer(b, np.uint8).reshape(size[1], size[0])
+    return cv2.threshold(cv2.absdiff(left, right), PIXEL_STEP, 255, cv2.THRESH_BINARY)[1]
+
+
 def changed(a: Optional[bytes], b: Optional[bytes], box: Optional[list[float]] = None, size: tuple[int, int] = (TAP_W, TAP_H)) -> float:
     """Part (0..1) of the grey frame, or of ``box`` (fractions of it), whose cells moved by more than :data:`PIXEL_STEP`."""
     if not a or not b or len(a) != len(b):
         return 0.0
+    import cv2
+
     if box is None:
-        return sum(1 for x, y in zip(a, b) if abs(x - y) > PIXEL_STEP) / len(a)
+        return cv2.countNonZero(_motion_mask(a, b, (len(a), 1))) / len(a)
     w, h = size
     x0 = max(0, min(w - 1, int(box[0] * w)))
     y0 = max(0, min(h - 1, int(box[1] * h)))
     x1 = max(x0 + 1, min(w, math.ceil((box[0] + box[2]) * w)))
     y1 = max(y0 + 1, min(h, math.ceil((box[1] + box[3]) * h)))
-    moved = 0
-    for row in range(y0, y1):
-        start = row * w
-        moved += sum(1 for x, y in zip(a[start + x0:start + x1], b[start + x0:start + x1]) if abs(x - y) > PIXEL_STEP)
+    moved = cv2.countNonZero(_motion_mask(a, b, size)[y0:y1, x0:x1])
     return moved / ((x1 - x0) * (y1 - y0))
 
 
@@ -96,12 +104,14 @@ def spread(a: Optional[bytes], b: Optional[bytes], size: tuple[int, int] = (TAP_
     if not a or not b or len(a) != len(b):
         return 0.0, None
     w, h = size
-    cells = [i for i, (x, y) in enumerate(zip(a, b)) if abs(x - y) > PIXEL_STEP]
-    if not cells:
+    import cv2
+
+    mask = _motion_mask(a, b, size)
+    count = cv2.countNonZero(mask)
+    if not count:
         return 0.0, None
-    cols = [i % w for i in cells]
-    x0, x1, y0, y1 = min(cols), max(cols) + 1, cells[0] // w, cells[-1] // w + 1
-    return len(cells) / len(a), [x0 / w, y0 / h, (x1 - x0) / w, (y1 - y0) / h]
+    x, y, width, height = cv2.boundingRect(mask)
+    return count / len(a), [x / w, y / h, width / w, height / h]
 
 
 # ---------------------------------------------------------------------------------------------- watching the picture
@@ -406,6 +416,8 @@ class Copilot:
         self._last_look: Optional[str] = None
         self._reference: Optional[dict[str, Any]] = None
         self._reference_epoch = 0
+        self._ocr_epoch = 0
+        self._ocr_cache = None
         self._thread: Optional[threading.Thread] = None
         self._closed = threading.Event()
         self._res_lock = threading.Lock()
@@ -720,12 +732,15 @@ class Copilot:
         except BairdError as exc:
             out["look_error"] = str(exc)
 
-    def look(self, *, max_side: Optional[int] = None, region: Any = None, text: bool = False, image: bool = True) -> dict[str, Any]:
+    def look(self, *, max_side: Optional[int] = None, region: Any = None, text: bool = False, image: bool = True,
+             inline: bool = True, if_changed_since: str = "") -> dict[str, Any]:
         """The picture now, small enough to be cheap, and the space the assistant's coordinates are read in from now on.
         ``region`` ([x, y, w, h] in the current space) zooms; ``text`` adds every text on screen with its place."""
         publication = self.capture_publication()
         cfg = self._require_enabled()
         side = int(min(max(int(max_side or cfg["look_side"]), 320), 2048))
+        if if_changed_since and not image:
+            raise _bad("if_changed_since requires image=true.")
         view = (0.0, 0.0, 1.0, 1.0)
         crop = None
         if region is not None:
@@ -738,12 +753,22 @@ class Copilot:
         with self.engine.request():
             self.engine.wait_for_picture()
             picture = self.library.input_size()
-            jpeg, width, height = (self.library.grab_jpeg(crop, side) if image or picture is None else (b"", 0, 0))
-            lines = self._read_text() if text else None
-        if not image:
+            with self._cond:
+                epoch = self._ocr_epoch
+            frame = self.library.live_picture() if text and image else None
+            if frame is not None:
+                jpeg, width, height = self.library.grab_jpeg(crop, side, picture=frame)
+            else:
+                jpeg, width, height = (self.library.grab_jpeg(crop, side) if image or picture is None else (b"", 0, 0))
+            lines = self._read_text(frame, epoch) if text else None
+        if not image and picture is not None:
             scale = min(1.0, side / max(picture[0] * view[2], picture[1] * view[3]))
             width, height = max(1, round(picture[0] * view[2] * scale)), max(1, round(picture[1] * view[3] * scale))
         with publication, self._cond:
+            if epoch != self._ocr_epoch:
+                raise BairdError("conflict", "La vista ha caducado. Vuelve a mirar.")
+            prior = self._looks.get(if_changed_since)
+            same = bool(prior and prior["view"] == view and prior["size"] == (width, height) and prior["jpeg"] == jpeg)
             look_id = uuid.uuid4().hex[:6]
             self._looks[look_id] = {"view": view, "size": (width, height), "jpeg": jpeg, "at": self.clock()}
             while len(self._looks) > LOOK_KEEP:
@@ -758,7 +783,9 @@ class Copilot:
             out["text"] = self._dump(lines, Space((width, height), view)) if lines is not None else []
             if lines is None:
                 out["text_error"] = self.text_error or "The text on screen could not be read."
-        if image:
+        if same:
+            out["same_image"] = True
+        elif image and inline:
             out["_image"] = {"data": base64.b64encode(jpeg).decode("ascii"), "mime": "image/jpeg"}
         return out
 
@@ -825,6 +852,8 @@ class Copilot:
             self._reference = None
             self._reference_epoch += 1
             self._looks.clear()
+            self._ocr_cache = None
+            self._ocr_epoch += 1
             self._last_look = None
             sess = self._session
             if sess is not None and any("_template" in m for step in sess.steps for m in step["marks"]):
@@ -1093,7 +1122,7 @@ class Copilot:
 
     # ------------------------------------------------------------------ reading the screen
 
-    def _read_text(self) -> Optional[dict[str, Any]]:
+    def _read_text(self, frame=None, epoch=None) -> Optional[dict[str, Any]]:
         """Every text on the picture now (``{"w", "h", "lines"}`` in picture pixels), or ``None`` when it cannot be
         read; the reason stays in ``text_error``. About half a second: never call it with the lock held."""
         path = self.work_dir / f"copilot-{uuid.uuid4().hex[:10]}.bmp"
@@ -1101,8 +1130,27 @@ class Copilot:
             self.work_dir.mkdir(parents=True, exist_ok=True)
             size = self.library.input_size()
             scale = max(1.0, min(2.0, 4096 / size[0])) if size else 2.0
-            self.library.grab_file(None, path, scale=scale)
-            result = scaled(self.reader.read(path, self._config()["ocr_lang"]), scale)
+            lang = self._config()["ocr_lang"]
+            if epoch is None:
+                with self._cond:
+                    epoch = self._ocr_epoch
+            if frame is None:
+                frame = self.library.live_picture()
+            if frame is not None:
+                key = (frame.digest(), lang, scale)
+                with self._cond:
+                    if epoch == self._ocr_epoch and self._ocr_cache and self._ocr_cache[0] == key:
+                        self.text_error = ""
+                        return self._ocr_cache[1]
+                frame.write_ocr(path, scale)
+            else:
+                self.library.grab_file(None, path, scale=scale)
+            result = scaled(self.reader.read(path, lang), scale)
+            with self._cond:
+                if epoch != self._ocr_epoch:
+                    return None
+                if frame is not None:
+                    self._ocr_cache = (key, result)
             self.text_error = ""
         except BairdError as exc:
             self.text_error = str(exc)[:200]

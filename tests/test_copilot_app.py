@@ -146,6 +146,21 @@ def test_other_sites_cannot_draw(env):
     assert res.status_code == 403 and env.get("/copilot/state").json()["session"] is None
 
 
+def test_conditional_http_looks_still_capture_and_expire(env, monkeypatch):
+    images = iter([b"first", b"first", b"second", b"second"])
+    monkeypatch.setattr(env.svc.library, "grab_jpeg", lambda *args: (next(images), 640, 360))
+    first = env.get("/copilot/look.jpg")
+    assert first.content == b"first"
+    same = env.get("/copilot/look.jpg", params={"if_changed_since": first.headers["x-copilot-look"]})
+    assert same.status_code == 204 and not same.content
+    current = same.headers["x-copilot-look"]
+    assert env.get(f"/copilot/look/{current}.jpg").content == b"first"
+    changed = env.get("/copilot/look.jpg", params={"if_changed_since": current})
+    assert changed.content == b"second"
+    env.svc.copilot.clear_looks()
+    assert env.get("/copilot/look.jpg", params={"if_changed_since": changed.headers["x-copilot-look"]}).content == b"second"
+
+
 def test_looking_and_reading_the_screen(env):
     res = env.get("/copilot/look.jpg", params={"w": 640})
     assert res.headers["content-type"] == "image/jpeg" and res.headers["x-copilot-space"] == "640x360"

@@ -191,13 +191,14 @@ def _region(raw: str) -> Any:
 
 
 @router.get("/copilot/look.jpg")
-def copilot_look(request: Request, w: int = 0, region: str = ""):
+def copilot_look(request: Request, w: int = 0, region: str = "", if_changed_since: str = ""):
     """The screen now as a JPEG. Its pixels are the coordinates marks are given in from now on."""
     def look(copilot):
-        out = copilot.look(max_side=w or None, region=_region(region))
-        return Response(copilot.look_image(out["look"]), media_type="image/jpeg",
-                        headers={**NO_STORE, "X-Copilot-Look": out["look"],
-                                 "X-Copilot-Space": f"{out['space'][0]}x{out['space'][1]}"})
+        out = copilot.look(max_side=w or None, region=_region(region), inline=False, if_changed_since=if_changed_since)
+        headers = {**NO_STORE, "X-Copilot-Look": out["look"], "X-Copilot-Space": f"{out['space'][0]}x{out['space'][1]}"}
+        if out.get("same_image"):
+            return Response(status_code=204, headers=headers)
+        return Response(copilot.look_image(out["look"]), media_type="image/jpeg", headers=headers)
 
     return _live(request, look)
 

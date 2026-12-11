@@ -302,6 +302,7 @@ class GotoArgs(SourceBoundArgs):
 
 
 class CopilotLookArgs(SourceBoundArgs):
+    if_changed_since: str = Field("", max_length=64, description="Previous look ID. If this fresh JPEG and view match exactly, return same_image=true and a new look ID without resending the image.")
     max_side: Optional[int] = Field(None, ge=320, le=2048, description="Longest side of the picture you get (default 1024); smaller costs you less.")
     region: Optional[list[float]] = Field(None, min_length=4, max_length=4, description="[x, y, w, h] in the coordinates of your last look: zoom into that part instead of asking for a bigger picture.")
     text: bool = Field(False, description="Also list every text on screen as \"x,y text\" (its centre).")
@@ -655,7 +656,8 @@ TOOLS: list[Tool] = [
     Tool("copilot_look", _d("See a small live image of the selected source. With text=true, also list visible text and its positions.",
                             "Its pixels are the coordinates your next marks are read in. region zooms.", "mirar la pantalla, ver qué hay"),
          CopilotLookArgs, ann(read_only=True),
-         lambda s, a: s.copilot.look(max_side=a.max_side, region=a.region, text=a.text, image=a.image), timeout_s=45, capped=False),
+         lambda s, a: s.copilot.look(max_side=a.max_side, region=a.region, text=a.text, image=a.image,
+                                     if_changed_since=a.if_changed_since), timeout_s=45, capped=False),
     Tool("copilot_find", _d("Find the position of text in the selected source, or list all visible text.",
                             "Coordinates are in the pixels of your last look. Use it to check a label before pointing at it."),
          CopilotFindArgs, ann(read_only=True), lambda s, a: s.copilot.texts(a.text), timeout_s=45),

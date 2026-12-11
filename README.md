@@ -48,6 +48,14 @@ while capture is requested.
 3. Click the step counter in live guidance to select a step. Skipped steps remain unconfirmed. At the end, **Retomar** takes you to the first pending step.
 4. In **Repasar**, mark moments and add a note below each picture. **Guardar guía** saves a printable HTML guide with up to 60 embedded images, notes and video links in Recents. Keep the original video next to the file under its original name for offline playback. Search for a note in Recents to find the moment. **Preparar borrador** includes timestamped notes and the question in a Faustus draft.
 
+### Low-latency screen checks
+
+Keep the MCP session open. Use `copilot_look` or `screen_look(save=false)` to see the screen without saving files. With `text=true`, Copilot uses the same original picture to read labels. It reuses OCR only when every pixel, dimensions, language and scale match. Stopping guidance or losing the source clears that reading.
+
+For repeated `copilot_look` requests pass the last `look` as `if_changed_since`. If the view, size and JPEG match exactly, the response includes `same_image=true` and a new look ID without resending the image. An expired ID or a different JPEG returns the full picture. The HTTP equivalent is `GET /copilot/look.jpg?if_changed_since=ID`, returning 204 with the new `X-Copilot-Look` on a match. Video compression can introduce small differences even on a static screen.
+
+PyAV decodes live frames in memory and OpenCV prepares previews. FFmpeg handles incompatible formats. Saved screenshots retain the original picture and recording uses its own pipeline.
+
 ## Hardware
 
 AVerMedia Live Gamer Portable Lite (GL310, USB id `07CA:C835`); the Live Gamer Portable (C875) uses the same path.

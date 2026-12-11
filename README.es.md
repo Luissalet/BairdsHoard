@@ -44,6 +44,14 @@ Si el driver de la capturadora deja de responder (puede pasar cuando el otro ord
 3. Pulsa el contador de pasos de la guía en directo para elegir uno. Los pasos omitidos quedan pendientes. Al final de la lista, **Retomar** te lleva al primero de ellos.
 4. En **Repasar**, marca instantes y escribe una nota debajo de cada imagen. **Guardar guía** crea un HTML en Recientes con hasta 60 imágenes, notas y enlaces al vídeo. Puedes imprimirlo o abrirlo sin conexión. Para que funcionen los saltos, conserva el vídeo junto al HTML con su nombre original. Busca una nota en Recientes para encontrar el instante. **Preparar borrador** incluye las notas con sus tiempos y la pregunta en Faustus.
 
+### Consultar la pantalla con poca latencia
+
+Conserva una sesión MCP abierta. Para ver la pantalla sin guardar archivos usa `copilot_look` o `screen_look(save=false)`. Con `text=true`, el copiloto aprovecha la misma imagen original para leer las etiquetas por OCR. Solo reutiliza una lectura si coinciden los píxeles completos, el tamaño, el idioma y la escala. Al parar la guía o perder la fuente se borra esa lectura.
+
+Al repetir `copilot_look`, pasa el último `look` como `if_changed_since`. Si coinciden exactamente el encuadre, el tamaño y el JPEG, recibes `same_image=true` y un nuevo identificador sin repetir la imagen. Si falta la referencia o cambia el JPEG, recibes la imagen completa. En `GET /copilot/look.jpg?if_changed_since=ID` la respuesta equivalente es HTTP 204 con el nuevo `X-Copilot-Look`. La compresión de vídeo puede generar diferencias pequeñas incluso en una pantalla quieta.
+
+PyAV decodifica el vídeo en memoria y OpenCV prepara las vistas. Baird conserva la vía de FFmpeg para formatos incompatibles. Las capturas guardadas mantienen el original y las grabaciones conservan su propio flujo.
+
 ## Dispositivo
 
 AVerMedia Live Gamer Portable Lite (GL310, USB `07CA:C835`); la Live Gamer Portable (C875) va por el mismo camino. Solo hace falta el driver: `AVer835_x64.inf` (v3.7.64.39, firmado WHQL) del paquete `GL310_3.7.x.39.zip` de AVerMedia. No se usa ninguna aplicación del fabricante. [docs/DEVICE.md](docs/DEVICE.md) explica cómo funciona la captura y por qué los programas de captura habituales no pueden abrir este dispositivo.
