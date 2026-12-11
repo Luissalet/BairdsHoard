@@ -13,11 +13,15 @@ log = logging.getLogger("baird.overlay")
 HIDE_SHORTCUT = "Ctrl+Alt+Shift+F10"
 LANGUAGES = {
     "es": {"dbl": "Doble clic", "right": "Clic derecho", "you": "Tú", "help": "Ayuda pedida",
+           "waiting": "Buscando el control…", "ambiguous": "Varias coincidencias. Marca oculta.",
+           "missing": "Control fuera de vista. Marca oculta.", "expired": "Ha cambiado la fuente. Renueva la referencia.",
            "manual": "Pulsa Hecho en Baird.", "searching": "Buscando", "lost": "Ya no veo",
            "change": "Avanza solo cuando lo hagas.", "typed": "Avanza solo cuando lo escribas.",
            "text": "Avanza cuando aparezca", "gone": "Avanza cuando desaparezca",
            "after": "Avanza solo en un momento."},
     "en": {"dbl": "Double-click", "right": "Right-click", "you": "You", "help": "Help requested",
+           "waiting": "Looking for the control…", "ambiguous": "Multiple matches. Mark hidden.",
+           "missing": "Control out of view. Mark hidden.", "expired": "Source changed. Refresh the reference.",
            "manual": "Select Done in Baird.", "searching": "Looking for", "lost": "Can no longer see",
            "change": "Advances when you make the change.", "typed": "Advances when you type it.",
            "text": "Advances when this appears", "gone": "Advances when this disappears",
@@ -89,7 +93,7 @@ class OverlayFrame:
 def render_frame(display: OverlayDisplay, dpi: int, session: dict[str, Any], language: str) -> OverlayFrame:
     step = session["step"]
     words = LANGUAGES[language]
-    raw = [mark for mark in step["marks"] if mark["state"] != "searching"]
+    raw = [mark for mark in step["marks"] if mark["state"] not in ("searching", "hidden")]
     numbered = [mark for mark in raw if mark["kind"] in ("click", "dbl", "right", "arrow")]
     numbers = {mark["id"]: i for i, mark in enumerate(numbered, start=1)} if len(numbered) > 1 else {}
     marks = []
@@ -116,6 +120,9 @@ def render_frame(display: OverlayDisplay, dpi: int, session: dict[str, Any], lan
         mode = f'{words["lost"]} {", ".join(lost)}.'
     if searching:
         mode = f'{words["searching"]} {", ".join(searching)}…'
+    hidden = next((m["tracking"] for m in step["marks"] if m["state"] == "hidden"), None)
+    if hidden:
+        mode = words[hidden]
     if session["asked_help"]:
         mode = words["help"]
     agent = session["agent"] or "Copilot"

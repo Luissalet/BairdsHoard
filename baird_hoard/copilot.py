@@ -142,7 +142,11 @@ class FrameTap:
     """Small grey frames of the live picture, a few per second: one ffmpeg fed with the device's stream for as long as
     a session runs. Feeding never holds the capture back: when ffmpeg cannot keep up the tap is dropped and restarted."""
 
-    def __init__(self, engine: Any, ffmpeg: Optional[str], *, clock: Callable[[], float] = time.monotonic):
+    def __init__(self, engine: Any, ffmpeg: Optional[str], *, clock: Callable[[], float] = time.monotonic,
+                 color_size: tuple[int, int] | None = None):
+        self._width, self._height = color_size or (TAP_W, TAP_H)
+        self._format = "bgr24" if color_size else "gray"
+        self._bytes = self._width * self._height * (3 if color_size else 1)
         self.engine = engine
         self.ffmpeg = ffmpeg
         self.clock = clock
@@ -182,6 +186,7 @@ class FrameTap:
         """The source changed (a new capture session): the old decoder is of no use."""
         with self._lock:
             self._stop_locked()
+            self._frame = None
             self._started_at = -10.0
 
     def _start_locked(self) -> None:
@@ -190,7 +195,7 @@ class FrameTap:
         # then come out as copies of the first one - a second of a screen that looks still and is not.
         cmd = [str(self.ffmpeg), "-hide_banner", "-loglevel", "error", "-fflags", "+genpts+discardcorrupt", "-flags", "low_delay",
                "-probesize", "200000", "-analyzeduration", "500000", "-threads", "2", "-f", "mpegts", "-i", "pipe:0", "-an",
-               "-vf", f"fps={TAP_FPS},scale={TAP_W}:{TAP_H}:flags=area,format=gray", "-f", "rawvideo", "pipe:1"]
+               "-vf", f"fps={TAP_FPS},scale={self._width}:{self._height}:flags=area,format={self._format}", "-f", "rawvideo", "pipe:1"]
         below_normal = 0x00004000 if NO_WINDOW else 0
         self._proc = proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0,
                                              creationflags=NO_WINDOW | below_normal)
@@ -259,7 +264,7 @@ class FrameTap:
                 pass
 
     def _read(self, proc: subprocess.Popen) -> None:
-        out, want = proc.stdout, TAP_W * TAP_H
+        out, want = proc.stdout, self._bytes
         if out is None:
             return
         buf = b""
@@ -283,6 +288,8 @@ class _Run:
 
     def __init__(self, now: float, settled: Optional[bytes] = None):
         self.shown_at = now
+        self.visual_seq = -1
+        self.hidden_since: float | None = None
         self.armed = settled is not None    # watching started (the screen went still after the step appeared)
         self.ambient = False                # the screen never goes still: changes cannot tell anything
         self.blind = False                  # no frames at all: only the person, a text or the clock end the step
@@ -383,6 +390,8 @@ class Copilot:
         self.clock = clock
         self.background = background            # False: nobody ticks (tests drive _tick themselves)
         self.frames = frames if frames is not None else FrameTap(engine, ffmpeg, clock=clock)
+        self._visual: FrameTap | None = None
+        self._ffmpeg = ffmpeg
         self._cond = threading.Condition(threading.RLock())
         self.capture_publication = nullcontext
         self._session: Optional[_Session] = None
@@ -523,6 +532,10 @@ class Copilot:
                 searching = [m["find"] for m in step["marks"] if m["state"] == "searching" and m["find"]]
                 if searching:
                     out["searching"] = searching
+                tracked = [{"id": m["id"], "status": m["tracking"], "box": m.get("region")}
+                           for m in step["marks"] if "tracking" in m]
+                if tracked:
+                    out["tracking"] = tracked
                 several = {m["find"]: m["_matches"] for m in step["marks"] if m["find"] and m["_matches"] > 1}
                 if several:           # the first one in reading order was taken: nth, near or a longer text picks another
                     out["several_on_screen"] = several
@@ -555,9 +568,28 @@ class Copilot:
             raise _bad(f"At most {MAX_STEPS} steps at once.", "Send the first ones and the rest when they are done.")
         space = self._space(spec)
         steps = [clean_step(raw, space) for raw in raw_steps]
+        # Read the anchor from the exact image the assistant saw, even when the page has already moved.
+        refs = {}
+        for step in steps:
+            for mark in step["marks"]:
+                if "_reference" not in mark:
+                    continue
+                from . import copilot_tracking as tracker
+                name = mark["_reference"]
+                with self._cond:
+                    image = self._looks.get(name)
+                if not image or not image["jpeg"]:
+                    raise _bad("Tracking requires an available picture. Use the ID from copilot_look with image=true.")
+                refs[name] = image
+                mark["_template"] = tracker.reference(image, mark["_rect"])
         agent = str(spec.get("agent") or "").strip()[:40]
         goal = str(spec.get("goal") or "").strip()[:160]
         with self._cond:
+            if refs:
+                if any(self._looks.get(key) is not value for key, value in refs.items()):
+                    raise _bad("The reference expired. Look again.")
+                if self._visual is None:
+                    self._visual = FrameTap(self.engine, self._ffmpeg, clock=self.clock, color_size=(tracker.WIDTH, tracker.HEIGHT))
             now = self.clock()
             sess = self._session
             if sess is None or sess.status == "stopped":
@@ -660,7 +692,7 @@ class Copilot:
         if sess.unanswered and not kinds:
             return "The person is still waiting for your answer (unanswered): reply with a message and, if needed, new steps."
         if "anchor_missing" in kinds:
-            return "A text you pointed at is not on screen: look, then show the step again with a text that is there or with coordinates."
+            return "A target is not on screen or is ambiguous. Look again and use a distinctive text or a new visual reference."
         if "stalled" in kinds:
             return "No progress on this step: look and help (a clearer mark, or another way)."
         if sess.status == "done":
@@ -719,6 +751,13 @@ class Copilot:
         with self._cond:
             self._looks.clear()
             self._last_look = None
+            sess = self._session
+            if sess is not None and any("_template" in m for step in sess.steps for m in step["marks"]):
+                for step in sess.steps:
+                    for m in step["marks"]:
+                        if m.pop("_template", None) is not None:
+                            m.update(x=None, y=None, box=None, region=None, state="hidden", tracking="expired")
+                self._publish()
 
     def look_image(self, look_id: str) -> bytes:
         with self._cond:
@@ -797,6 +836,9 @@ class Copilot:
                         sess.index = min(sess.index, len(sess.steps)) - 1
                         sess.status = "active"
                         sess.run = _Run(now)
+                        for mark in sess.steps[sess.index]["marks"]:
+                            if "_template" in mark:
+                                mark.update(x=None, y=None, box=None, region=None, state="hidden", tracking="waiting")
                         sess.step_shown()
                         self._emit("back", step=sess.index + 1)
                 elif action == "repeat":
@@ -825,6 +867,9 @@ class Copilot:
     def _end(self, sess: _Session, by: str, message: str) -> None:
         if message:
             sess.say("agent", message)
+        for step in sess.steps:
+            for mark in step["marks"]:
+                mark.pop("_template", None)
         sess.status = "stopped"
         sess.run = None
         sess.ended_by = by
@@ -883,6 +928,14 @@ class Copilot:
                 sess = self._session
                 want = sess is not None and sess.status in ("active", "done") and not self._closed.is_set()
                 restart, self._tap_restart = self._tap_restart, False
+                tracking = want and sess.status == "active" and any("_template" in m for m in sess.steps[sess.index]["marks"])
+            if self._visual is not None:
+                if tracking:
+                    if restart:
+                        self._visual.restart()
+                    self._visual.ensure()
+                else:
+                    self._visual.stop()
             tap = self.frames if isinstance(self.frames, FrameTap) else None
             if want:
                 if not self._demand:
@@ -1157,8 +1210,49 @@ class Copilot:
         aside = box[0] >= CORNER and (box[1] >= CORNER or box[1] + box[3] <= 1 - CORNER)
         return total >= until.get("threshold", CHANGE_FAR if windows else CHANGE_PLAIN) and not aside
 
+    def _follow(self) -> None:
+        """Track without holding the session lock. Discard results from a replaced step or source."""
+        with self._cond:
+            sess = self._session
+            if not self._visual or not sess or not sess.run or sess.status != "active":
+                return
+            run = sess.run
+            targets = [(m, m["_template"]) for m in sess.steps[sess.index]["marks"] if "_template" in m]
+            if not targets:
+                return
+            frame = self._visual.latest()
+            now = self.clock()
+        from . import copilot_tracking as tracker
+        live = frame is not None and now - frame[2] < tracker.MAX_AGE
+        if live and frame[0] == run.visual_seq:
+            return
+        results = [tracker.locate(frame[1], template) for _, template in targets] if live else []
+        with self._cond:
+            if self._session is not sess or run is not sess.run:
+                return
+            if any(m.get("_template") is not template for m, template in targets):
+                return
+            now = self.clock()
+            run.visual_seq = frame[0] if frame else -1
+            changed_mark = False
+            for i, (m, _) in enumerate(targets):
+                state, region = results[i] if live and now - frame[2] < tracker.MAX_AGE else ("waiting", None)
+                if (state, region) == (m["tracking"], m.get("region")):
+                    continue
+                changed_mark = True
+                m.update(tracking=state, state="hidden", region=region, x=None, y=None, box=None)
+                if region:
+                    x, y, w, h = region
+                    m.update(state="ok", x=x + w/2, y=y + h/2, box=region if m["kind"] == "box" else None)
+            if changed_mark:
+                run.triggered_at, run.hit = None, False
+                current = self.frames.latest()
+                run.baseline = current[1] if current else None
+                self._publish()
+
     def _tick(self) -> bool:
         """One look at the running session. False when there is no session left to run."""
+        self._follow()
         with self._cond:
             sess = self._session
             if sess is None:
@@ -1177,6 +1271,15 @@ class Copilot:
                 return True
             step, run = sess.steps[sess.index], sess.run
             mode = step["_mode"]
+            hidden = [m for m in step["marks"] if m["state"] == "hidden"]
+            if hidden:
+                if run.hidden_since is None:
+                    run.hidden_since = now
+                elif now - run.hidden_since >= MISSING_S and not run.missing_told:
+                    run.missing_told = True
+                    self._emit("anchor_missing", step=sess.index + 1, texts=[], why=hidden[0]["tracking"])
+            else:
+                run.hidden_since = None
             searching = any(m["state"] == "searching" for m in step["marks"])
             frame = self.frames.latest()
             if frame is not None and frame[0] != run.frame_seq:
@@ -1210,7 +1313,7 @@ class Copilot:
             if mode == "after" and age >= step["until"]["seconds"]:
                 self._advance(sess, "time")
                 return True
-            if mode == "change" and live and not run.verify and not searching and run.baseline is not None:
+            if mode == "change" and live and not run.verify and not hidden and not searching and run.baseline is not None:
                 if run.hit and run.triggered_at is None:
                     run.triggered_at = now
                 if run.triggered_at is not None and (quiet >= SETTLE_S or now - run.triggered_at >= MAX_SETTLE_S):
@@ -1292,24 +1395,23 @@ Visual guidance also accepts GET and returns JSON:
 {{"say":"Guarda","keys":"Ctrl+S"}}    {{"say":"Arrástralo","arrow":["informe.txt","Papelera"]}}
 {{"say":"Revisa este panel","box":[40,120,380,500]}}    {{"say":"Espera a que acabe","until":{{"text":"Completado"}}}}
 Other marks: dbl, right (double and right click), note (a label: {{"note":"No toques esto","at":[900,80]}}).
+For a moving control, use "marks":[{{"box":[40,80,120,40],"track":"<X-Copilot-Look>"}}]. Measure the rectangle
+in that JPEG. Also works with click, dbl or right. Manual by default. Check /copilot/status tracking. A missing
+or ambiguous match hides the mark. On expired, take a fresh look and replace the step.
 Several marks in one step: "marks":[{{"click":"Aceptar"}},{{"box":"Nombre de la rama"}}].
-"say" is the subtitle under the picture (one short sentence); "hint" is a second line for the why or the detail.
-"message" (in show, with or without steps) is you talking to the person: it goes to the conversation beside the
-picture, where they can also write to you (event say). Use it to explain, to answer and to say what comes next.
+"say" is the short subtitle. "hint" adds detail. "message" in show, with or without steps, sends a chat message.
+The person's replies arrive as say events.
 A place is "text on screen", [x,y], [x,y,w,h] or {{"find":"Guardar","nth":2,"side":"right|left|above|below","dx":40}}.
 Coordinates are pixels of the last picture you got from look (any size); before any look, pixels of the full picture.
 "until" says when a step is over: "auto" (default: the screen changes where you pointed, or the text to type shows
 up), "manual" (the person presses Hecho), {{"text":"..."}} appears, {{"gone":"..."}}, {{"after":3}}. The person can always
 press Hecho or Atrás. "replace":false adds steps after the pending ones instead of replacing them.
 
-## Keep it fast and cheap
-- Point at texts instead of coordinates whenever the target has a label: no look needed, exact, and it follows scrolling.
-- Send the whole plan at once. Later steps may point at texts that are not on screen yet: each mark appears when its text does.
-- Look only when you need eyes: the first screen, after "done", on help. /copilot/text is cheaper than a picture when
-  you only need labels; zoom with ?region= instead of asking for a bigger picture.
-- "say" in the person's language, one short imperative sentence. Never put passwords or secrets in a mark: tell the
-  person to type them.
-- Stay with the person: while the session is active keep calling wait. After "stopped", stop.
+## Guidance
+- Prefer a label when available. It follows scrolling, even if it only appears later. Send the whole plan at once.
+- Look at the start, after done and on help. Use /copilot/text for labels alone and ?region= to zoom.
+- Write "say" in the person's language as a short imperative. Ask them to type secrets. Never put secrets in marks.
+- Keep calling wait while active. Stop after stopped.
 
 MCP (Baird's connector) has the same as tools: copilot_look, copilot_show, copilot_wait, copilot_find,
 copilot_status, copilot_stop. They return the picture itself.

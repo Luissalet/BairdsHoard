@@ -275,7 +275,9 @@ class CopilotShowArgs(SourceBoundArgs):
         "The steps, in order; each is an object (or just a sentence). Fields: say (one short imperative sentence in the person's "
         "language: the subtitle under the picture), then what to draw: click / dbl / right (a place), type (the text to type, with at = where), keys (\"Ctrl+S\"), "
         "box (a place to look at), arrow ([from, to], a drag), note (a label, with at), or marks: [...] for several; hint (a second "
-        "line); until (when the step is over: \"auto\" by default = the screen changes where you pointed or the typed text shows up, "
+        'line). For a moving control, marks: [{"box":[40,80,120,40],"track":"<look ID>"}]. Use the look ID and pixels of '
+        'copilot_look. Supports box, click, dbl or right rectangles. Hidden when missing or ambiguous. Manual by default. '
+        "until (when the step is over: \"auto\" by default = the screen changes where you pointed or the typed text shows up, "
         "\"manual\", {\"text\": \"...\"} appears, {\"gone\": \"...\"}, {\"after\": seconds}). A place is \"text on screen\" "
         "(found by OCR; it may not be on screen yet), [x, y], [x, y, w, h] or {\"find\": \"Guardar\", \"nth\": 2, \"side\": "
         "\"right\", \"dx\": 40}; numbers are pixels of your last copilot_look. Example: [{\"say\": \"Abre Archivo\", \"click\": "
@@ -574,7 +576,7 @@ TOOLS: list[Tool] = [
     Tool("copilot_show", _d("Draw steps over the live picture from the selected source and wait for the person.",
                             "Starts a copilot session when there is none. Baird goes from step to step by itself (it watches the screen), so send "
                             "every step you already know in one call. Answers when the plan is done, the person asks for help or writes "
-                            "(events help / say), a text you pointed at is not on screen (anchor_missing), a step takes too long (stalled) or "
+                            "(events help / say), a text or visual target cannot be located (anchor_missing), a step takes too long (stalled) or "
                             "the session ended (stopped); still_waiting=true means nothing happened yet (call copilot_wait). The answer "
                             "brings the picture when eyes are needed.",
                             "copilot, modo copilot, guíame, guía en directo, tutorial en vivo, marca dónde pulsar, overlay"),
@@ -589,7 +591,7 @@ TOOLS: list[Tool] = [
     Tool("copilot_find", _d("Find the position of text in the selected source, or list all visible text.",
                             "Coordinates are in the pixels of your last look. Use it to check a label before pointing at it."),
          CopilotFindArgs, ann(read_only=True), lambda s, a: s.copilot.texts(a.text), timeout_s=45),
-    Tool("copilot_status", _d("Where the copilot session is: step, what it is waiting for, texts it is still looking for."), SourceBoundArgs,
+    Tool("copilot_status", _d("Where the copilot session is: step, what it is waiting for, texts it is still looking for, visual tracking status and boxes as screen fractions."), SourceBoundArgs,
          ann(read_only=True), lambda s, a: s.copilot.status()),
     Tool("copilot_stop", _d("End the copilot session and clear the marks; message is a last line for the person."),
          CopilotStopArgs, ann(idempotent=True), lambda s, a: s.copilot.stop(a.message)),

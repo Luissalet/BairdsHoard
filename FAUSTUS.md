@@ -64,6 +64,12 @@ App id `baird`, service `bairds-hoard`, port 5232, MCP stdio bridge `mcp_server.
   every text with its place, `image=false` only the list) and saves nothing. Text that arrives garbled from a Windows console is put
   right. A session nobody touches ends after `copilot.idle_minutes` (15); `copilot.enabled` (the switch in the Copilot button) turns it
   all off.
+- Track a moving control with "marks":[{"box":[40,80,120,40],"track":"<look ID>"}] in a step of copilot_show or POST /copilot/show.
+  Use the rectangle in pixels of the named copilot_look image (HTTP header X-Copilot-Look). Also works with click, dbl and right.
+  The step defaults to manual completion so scrolling does not advance it. copilot_status reports tracking per mark and the matched
+  box in full-screen fractions. Only following draws a mark. Missing and ambiguous recover automatically when unique, waiting
+  means the picture is not ready, and expired requires a new look. The reference stays in memory. Large changes of scale or
+  appearance may require a new reference.
 - When the selected source is **Overlay**, the same copilot session puts its marks and instruction bar on that display.
   Hide it with Ctrl+Alt+Shift+F10 or the button in Baird's guide bar. The conversation and its controls stay in Baird.
   Windows excludes the layer from capture by default. See [Copilot on the monitor](docs/COPILOT_OVERLAY.md).

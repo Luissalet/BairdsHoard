@@ -196,6 +196,13 @@ def clean_mark(raw: Any, space: Space) -> Optional[dict[str, Any]]:
         raise _bad(f"A {kind} mark needs its text.")
     mark: dict[str, Any] = {"kind": kind, "x": None, "y": None, "box": None, "to": None, "text": text, "find": None, "state": "ok",
                             "_anchor": None, "_to_anchor": None, "_matches": 1}
+    if "track" in raw:
+        reference, rect = raw["track"], _numbers(where, 4)
+        if kind not in ("box", "click", "dbl", "right") or not rect or not isinstance(reference, str) or not reference:
+            raise _bad("Tracking requires a look ID and a box, click, dbl or right rectangle.",
+                       'Example: {"marks":[{"box":[100,40,120,56],"track":"<look ID>"}]}')
+        mark.update(_reference=reference, _rect=rect, state="hidden", tracking="waiting")
+        return mark
     if where is None:
         if kind == "note":
             return None
@@ -325,6 +332,9 @@ def clean_step(raw: Any, space: Space) -> dict[str, Any]:
     timeout = float(min(max(timeout, 5), 3600)) if _finite(timeout) is not None else STEP_TIMEOUT_S
     typed = next((m["text"] for m in marks if m["kind"] == "type" and m["text"]), "")
     mode = until["mode"]
+    # A scroll moves the target without confirming the action.
+    if mode == "auto" and any("_reference" in m for m in marks):
+        mode = "manual"
     if mode == "auto":      # the text to type shows up; the screen changes where an action was asked; else the person says
         mode = "typed" if typed else "change" if keys or any(m["kind"] in ACTIONS for m in marks) else "manual"
     return {"say": say[:MAX_SAY], "hint": hint[:MAX_TALK], "keys": keys, "marks": marks, "until": until, "timeout_s": timeout,

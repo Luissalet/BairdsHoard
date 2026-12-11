@@ -240,9 +240,16 @@
     if (session.asked_help) {
       return session.listening ? 'Ayuda pedida: el copilot está mirando…' : 'Ayuda pedida, pero el copilot no está escuchando: avísale en su chat.';
     }
+    const hidden = step.marks.find((m) => m.state === 'hidden');
+    if (hidden) return {
+      ambiguous: 'Veo varias coincidencias. Oculto la marca hasta distinguir el control.',
+      missing: 'El control no está a la vista. La marca volverá cuando aparezca.',
+      expired: 'La fuente ha cambiado. Hace falta una nueva referencia.',
+    }[hidden.tracking] || 'Buscando el control en la imagen…';
     if (searching.length) return `Buscando ${searching.join(', ')} en pantalla…`;
     if (lost.length) return `Ya no veo ${lost.join(', ')}: la marca sigue donde estaba.`;
-    if (!step.auto) return 'Pulsa Hecho cuando termines.';
+    if (!step.auto) return (step.marks.some((m) => m.tracking === 'following') ? 'Siguiendo el control. ' : '') +
+      'Pulsa Hecho cuando termines.';
     return { change: 'Avanza solo cuando lo hagas.', typed: 'Avanza solo cuando lo escribas.', text: `Avanza cuando aparezca «${step.until_text}».`,
       gone: `Avanza cuando desaparezca «${step.until_text}».`, after: 'Avanza solo en un momento.' }[step.mode] || '';
   }
