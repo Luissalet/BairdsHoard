@@ -9,12 +9,13 @@ import subprocess
 import threading
 from pathlib import Path
 
-from .config import REPO_ROOT
 from .errors import BairdError
 
 log = logging.getLogger("baird.native")
 
-NATIVE_DIR = REPO_ROOT / "native"
+# The monitor worker needs these constants before it can report a missing display.
+# Keep this startup path independent of the web application and profile settings.
+NATIVE_DIR = Path(__file__).resolve().parents[1] / "native"
 SOURCE = NATIVE_DIR / "bairdcap.cs"
 LIBRARY = NATIVE_DIR / "DirectShowLib.dll"
 EXE = NATIVE_DIR / "bairdcap.exe"

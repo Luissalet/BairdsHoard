@@ -195,10 +195,12 @@ class FrameTap:
         # then come out as copies of the first one - a second of a screen that looks still and is not.
         cmd = [str(self.ffmpeg), "-hide_banner", "-loglevel", "error", "-fflags", "+genpts+discardcorrupt", "-flags", "low_delay",
                "-probesize", "200000", "-analyzeduration", "500000", "-threads", "2", "-f", "mpegts", "-i", "pipe:0", "-an",
-               "-vf", f"fps={TAP_FPS},scale={self._width}:{self._height}:flags=area,format={self._format}", "-f", "rawvideo", "pipe:1"]
-        below_normal = 0x00004000 if NO_WINDOW else 0
+               "-filter_threads", "1", "-vf", f"fps={TAP_FPS},scale={self._width}:{self._height}:flags=area,format={self._format}",
+               "-threads:v", "1", "-f", "rawvideo", "pipe:1"]
+        # A small fixed thread budget keeps live feedback responsive under load without
+        # creating a filter and output worker per core for a five-frame-per-second preview.
         self._proc = proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0,
-                                             creationflags=NO_WINDOW | below_normal)
+                                             creationflags=NO_WINDOW)
         bind_to_app(proc)
         self._started_at = self.clock()
         self._overrun = False
