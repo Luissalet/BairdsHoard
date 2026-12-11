@@ -4,12 +4,13 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import logging
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any, Literal, Optional
+from typing import Annotated, Any, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -177,10 +178,14 @@ class RenameArgs(NameArg):
     new_name: str = Field(..., min_length=1, max_length=200)
 
 
+VideoTime = Annotated[float, Field(strict=True, ge=0, allow_inf_nan=False)]
+
+
 class SendOptions(BaseModel):
     message: str = Field("", max_length=4000, description="Text to leave in the chat's message box next to the file.")
-    at_seconds: float | None = Field(None, strict=True, ge=0, allow_inf_nan=False,
-                                     description="Attach only the video frame at this time (0 for the first). Omit to attach the entire file.")
+    at_seconds: VideoTime | None = Field(None, description="Attach one video frame at this time (0 for the first).")
+    moments: list[VideoTime] | None = Field(None, min_length=1, max_length=64,
+        description="Video times in seconds to review together in one draft, sorted by playback time. Use instead of at_seconds.")
 
 
 class SendArgs(NameArg, SendOptions):
@@ -397,17 +402,35 @@ def _look(svc: Services, a: LookArgs) -> dict[str, Any]:
 def send_to_faustus(svc: Services, a: SendArgs) -> dict[str, Any]:
     from . import faustus
     path = svc.library.path_of(a.name)
-    if a.at_seconds is None:
+    if a.at_seconds is None and a.moments is None:
         return faustus.send_file(path, a.message)
-    image = svc.library.frame_jpeg(path, max_side=3840, at_seconds=a.at_seconds)
-    seconds = str(a.at_seconds).removesuffix(".0")
-    source = f"{path.name} · {seconds} s"
-    message = "\n\n".join(filter(None, (a.message, source)))
+    if a.at_seconds is not None and a.moments is not None:
+        raise BairdError("invalid", "Choose either at_seconds or moments.")
+    times = sorted(set(a.moments)) if a.moments else [a.at_seconds]
+    # An unchanged screen may appear several times. Keep all times in the
+    # draft but reference the same attachment when the JPEG is identical.
+    frames: dict[bytes, int] = {}
+    paths, timeline = [], []
     with TemporaryDirectory() as folder:
-        frame = Path(folder) / f"Fotograma-{seconds}s.jpg"
-        frame.write_bytes(image)
-        result = faustus.send_file(frame, message, name=f"Baird: {seconds} s · {path.stem}")
-    return {**result, "source": path.name, "at_seconds": a.at_seconds}
+        for moment in times:
+            image = svc.library.frame_jpeg(path, max_side=3840, at_seconds=moment)
+            seconds = str(moment).removesuffix(".0")
+            key = hashlib.sha256(image).digest()
+            if key not in frames:
+                frame = Path(folder) / f"Fotograma-{seconds}s.jpg"
+                frame.write_bytes(image)
+                paths.append(frame)
+                frames[key] = len(paths)
+            timeline.append(f"{seconds} s → imagen {frames[key]}")
+        if a.moments:
+            source = "\n".join([path.name, *timeline])
+            title = f"Baird: {path.stem}"
+        else:
+            source = f"{path.name} · {seconds} s"
+            title = f"Baird: {seconds} s · {path.stem}"
+        message = "\n\n".join(filter(None, (a.message, source)))
+        result = faustus.send_file(paths[0], message, name=title, additional=tuple(paths[1:]))
+    return {**result, "source": path.name, **({"moments": times} if a.moments else {"at_seconds": a.at_seconds})}
 
 
 def _look_file(svc: Services, a: LookFileArgs) -> dict[str, Any]:
@@ -503,9 +526,10 @@ TOOLS: list[Tool] = [
          NameArg, ann(idempotent=True), lambda s, a: s.ocr.read_now(a.name), timeout_s=150),
     Tool("ocr_reindex", _d("Queue every screenshot whose text is missing or out of date for the background OCR; returns the counts."),
          Empty, ann(idempotent=True), lambda s, a: s.ocr.reindex()),
-    Tool("send_to_faustus", _d("Open a Faustus draft with a file, or just one video frame using at_seconds.",
+    Tool("send_to_faustus", _d("Open a Faustus draft with a whole file, a frame (at_seconds) or a sequence of frames (moments).",
                                "Returns the chat's url (`<faustus>/studio?s=<id>`); the person chooses the model and sends. "
-                               "Use seconds from a media_search video hit for at_seconds. Only whole videos over 200 MB need media_light_copy first.",
+                               "For a replay, use clip_save, inspect it with media_look, then pass moments and a question in message. "
+                               "Omit both time options for the full file. Whole videos over 200 MB need media_light_copy first.",
                                "enviar a Faustus, mandar la captura al chat"),
          SendArgs, ann(), lambda s, a: send_to_faustus(s, a), timeout_s=300, capped=False),
     Tool("watch_list", _d("The screen-watch rules, how each is doing (last value, next look, errors) and the latest alerts.",

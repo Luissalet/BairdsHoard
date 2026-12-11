@@ -193,6 +193,9 @@ def test_send_video_moment_to_faustus(env, fake_faustus, monkeypatch):
     assert env.post(f"/api/media/{shot['name']}/faustus", json={"at_seconds": 0}).status_code == 400
     assert env.post(route, json={"at_seconds": -1}).status_code == 400
     assert agent(env, "send_to_faustus", name=name, at_seconds=1000).status_code == 400
+    for data in ({"moments": []}, {"moments": [False]}, {"moments": [0, -1]}, {"moments": [0, 1000]},
+                 {"moments": [1], "at_seconds": 0}, {"moments": list(range(65))}):
+        assert env.post(route, json=data).status_code == 400
     assert not fake_faustus.calls
 
     before = env.get("/api/media").json()["items"]
@@ -210,6 +213,10 @@ def test_send_video_moment_to_faustus(env, fake_faustus, monkeypatch):
     assert env.get("/api/media").json()["items"] == before
     assert env.post(route).json()["file"] == name
     assert b"video/mp4" in fake_faustus.calls[-2][2]
+    fake_faustus.uploads = [{"id": "a"}, {"id": "b"}]
+    sequence = agent(env, "send_to_faustus", name=name, moments=[1, 0, 1]).json()
+    assert sequence["moments"] == [0, 1] and sequence["file_ids"] == ["a", "b"]
+    assert json.loads(fake_faustus.calls[-1][2])["attachment_ids"] == ["a", "b"]
 
 
 def test_send_to_faustus_when_nothing_answers(env, monkeypatch):

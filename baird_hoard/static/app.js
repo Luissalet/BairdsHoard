@@ -300,7 +300,8 @@ async function refreshStatus() {
   $('btn-shot').disabled = !live;
   if (player.meterWs?.readyState !== WebSocket.OPEN) showMonitorLevels(cap);
   $('btn-zone').disabled = !live;
-  $('btn-clip').disabled = !live;
+  $('btn-clip').disabled = $('btn-replay').disabled = !live || state.savingClip;
+  $('btn-replay').title = `Guardar y repasar los últimos ${st.clip_seconds} s (Mayús+B)`;
   $('clip-label').textContent = `Últimos ${st.clip_seconds} s`;
   trackWatchAndHotkeys(st);
 
@@ -462,6 +463,7 @@ function card(item) {
       <div class="sub"></div>
       <div class="snip" hidden></div>
       <div class="acts">
+        ${isVideo ? '<button class="btn small" data-act="replay">Repasar</button>' : ''}
         ${isDocument ? '<button class="btn small" data-act="open">Abrir</button>' : ''}
         ${isDocument ? '<button class="btn small" data-act="review">Revisar texto</button>' : ''}
         ${isVideo && /\.mp4$/i.test(item.name) && state.status?.transcription?.detail?.available ? '<button class="btn small" data-act="transcribe-video">Transcribir grabación</button>' : ''}
@@ -527,7 +529,10 @@ function card(item) {
         try {
           const params = new URLSearchParams({q, recording:item.name, after:String(after)});
           const next = (await api('/api/search?' + params)).items[0];
-          (next?.moments || []).forEach(hit => appendMoment(hit, rest));
+          for (const hit of next?.moments || []) {
+            item.moments.push(hit);
+            appendMoment(hit, rest);
+          }
           after = next?.next_after;
           if (after == null) more.remove(); else rest.append(more);
         } catch (err) { fail(err); }
@@ -575,6 +580,7 @@ async function act(what, item) {
   try {
     if (what === 'open') { window.open(item.url, '_blank', 'noopener'); }
     else if (what === 'review') { await openDocumentReview(item); }
+    else if (what === 'replay') { openReplay(item); }
     else if (what === 'transcribe-video') {
       await callTool('transcribe_reread', {name:item.name, mode:'auto'});
       await refreshStatus();
@@ -628,15 +634,20 @@ async function shot() {
   } catch (err) { fail(err); }
 }
 
-async function clip() {
+async function clip(replay = false) {
   if ($('btn-clip').disabled) return;
-  $('btn-clip').disabled = true;
+  state.savingClip = true;
+  $('btn-clip').disabled = $('btn-replay').disabled = true;
   try {
     const it = await api('/api/clip', { method: 'POST', body: {} });
     markFresh(it.name);
+    if (replay) openReplay(it);
     await refreshList(true);
-    toast(`Clip guardado (${fmtDur(it.duration)}).`, 'ok');
-  } catch (err) { fail(err); } finally { $('btn-clip').disabled = false; }
+    if (!replay) toast(`Clip guardado (${fmtDur(it.duration)}).`, 'ok');
+  } catch (err) { fail(err); } finally {
+    state.savingClip = false;
+    $('btn-clip').disabled = $('btn-replay').disabled = state.status?.capture?.state !== 'running';
+  }
 }
 
 async function record() {
@@ -761,7 +772,8 @@ function toggleFull() {
 }
 
 $('btn-shot').addEventListener('click', shot);
-$('btn-clip').addEventListener('click', clip);
+$('btn-clip').addEventListener('click', () => clip());
+$('btn-replay').addEventListener('click', () => clip(true));
 $('btn-rec').addEventListener('click', record);
 $('btn-rec-pause').addEventListener('click', toggleRecordingPause);
 $('cancel-detail').addEventListener('click', async () => {
@@ -812,7 +824,7 @@ document.addEventListener('keydown', (e) => {
   if (k === 'z') { zoneShot(); e.preventDefault(); }
   else if (k === 'p') { togglePip(); e.preventDefault(); }
   else if (k === 'c') { shot(); e.preventDefault(); }
-  else if (k === 'b') { clip(); e.preventDefault(); }
+  else if (k === 'b') { if (!e.repeat) clip(e.shiftKey); e.preventDefault(); }
   else if (k === 'r') { record(); e.preventDefault(); }
   else if (k === 'm') { toggleMute(); e.preventDefault(); }
   else if (k === 'f') { toggleFull(); e.preventDefault(); }
@@ -1231,15 +1243,19 @@ async function sendToFaustus(item, seconds) {
   const isFrame = seconds != null;
   toast(isFrame ? `Enviando el fotograma de ${seconds} s a Faustus…` : `Enviando ${item.name} a Faustus…`);
   const r = await api(`/api/media/${encodeURIComponent(item.name)}/faustus`, { method: 'POST', body: { at_seconds: seconds } });
+  showFaustusDraft(r, isFrame ? 'Borrador con el fotograma adjunto.' : 'Chat creado con el archivo adjunto.');
+  return r;
+}
+
+function showFaustusDraft(r, message) {
   const el = document.createElement('div');
   el.className = 'toast ok';
   const link = document.createElement('a');
   link.href = r.url; link.target = '_blank'; link.rel = 'noopener'; link.textContent = 'Abrir el chat en Faustus';
-  el.append(isFrame ? 'Borrador con el fotograma adjunto. ' : 'Chat creado con el archivo adjunto. ', link);
+  el.append(message + ' ', link);
   $('toasts').appendChild(el);
   setTimeout(() => el.remove(), 12000);
   window.open(r.url, '_blank', 'noopener');
-  return r;
 }
 
 // ---------------------------------------------------------------- annotate

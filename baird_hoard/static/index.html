@@ -63,6 +63,7 @@
         <button class="btn primary big" id="btn-shot" title="Captura (C)"><span class="ico">◉</span> Captura <kbd>C</kbd></button>
         <button class="btn big" id="btn-zone" title="Capturar solo una zona: arrastra un rectángulo sobre el directo (Z)"><span class="ico">▢</span> Zona <kbd>Z</kbd></button>
         <button class="btn big" id="btn-clip" title="Guardar los últimos segundos (B)"><span class="ico">⟲</span> <span id="clip-label">Últimos 30 s</span> <kbd>B</kbd></button>
+        <button class="btn big" id="btn-replay" disabled title="Guardar y repasar los últimos segundos (Mayús+B)">Repasar <kbd>⇧ B</kbd></button>
         <div class="rec-control">
           <select class="btn" id="rec-mode" aria-label="Tipo de grabación">
             <option value="">Vídeo con sonido</option>
@@ -111,6 +112,39 @@
       <ul class="items" id="items"></ul>
     </aside>
   </main>
+
+  <dialog id="replay" class="dialog wide" aria-labelledby="replay-title">
+    <div class="dialog-body">
+      <header class="replay-heading">
+        <div><h2 id="replay-title">Repasar vídeo</h2><div class="row-note" id="replay-name"></div></div>
+        <button class="btn ghost" id="replay-close">Cerrar</button>
+      </header>
+      <div class="replay-grid">
+        <div>
+          <video id="replay-video" controls muted playsinline preload="auto" aria-label="Vídeo guardado"></video>
+          <div class="replay-tools">
+            <button class="btn" id="replay-back" aria-label="Retroceder un segundo">−1 s</button>
+            <output id="replay-time" aria-live="off"></output>
+            <button class="btn" id="replay-next" aria-label="Avanzar un segundo">+1 s</button>
+            <button class="btn accent" id="replay-mark">Marcar instante</button>
+          </div>
+          <div id="replay-hits" class="replay-tools" hidden></div>
+        </div>
+        <div class="replay-selection">
+          <h3 id="replay-count">Instantes elegidos</h3>
+          <button class="btn small" id="replay-three">Marcar inicio, mitad y final</button>
+          <p class="row-note" id="replay-empty">Pausa el vídeo y marca lo que quieras consultar. Pulsa una miniatura para volver a ese instante.</p>
+          <ol id="replay-list" aria-labelledby="replay-count"></ol>
+        </div>
+      </div>
+      <label for="replay-question">Pregunta para Faustus</label>
+      <textarea id="replay-question" rows="2" maxlength="4000" placeholder="¿Qué cambió en la pantalla y qué hago ahora?"></textarea>
+      <div class="replay-heading">
+        <div class="row-note" id="replay-status" role="status"></div>
+        <button class="btn primary" id="replay-send" disabled>Preparar borrador</button>
+      </div>
+    </div>
+  </dialog>
 
   <dialog id="transcript-options" class="dialog">
     <form method="dialog">
@@ -317,6 +351,7 @@
   <div class="toasts" id="toasts"></div>
   <script src="/sources.js"></script>
   <script src="/app.js"></script>
+  <script src="/replay.js"></script>
   <script src="/review.js"></script>
   <script src="/copilot.js"></script>
 </body>

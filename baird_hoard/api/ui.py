@@ -135,7 +135,7 @@ def media_ocr(request: Request, name: str):
 
 @router.post("/api/media/{name}/faustus")
 def media_faustus(request: Request, name: str, body: SendOptions | None = None):
-    """Create a Faustus draft with the file or a single video frame."""
+    """Create a Faustus draft with the file, one video frame or a selection of moments."""
     return tool(request, "send_to_faustus", {"name": name, **(body or SendOptions()).model_dump()})
 
 
