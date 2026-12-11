@@ -33,6 +33,13 @@ App id `baird`, service `bairds-hoard`, port 5232, MCP stdio bridge `mcp_server.
   `enhance_status.live.chain.skipped`. `enhance_benchmark` (source `demo`, `live` or a saved video) gives ms per frame of the baseline and of each
   effect and whether the whole chain fits the frame time. `media_enhance` writes "<name> (mejorado).mp4" as a background job (the original stays); with
   effects named it uses only those, with none it uses the saved ones.
+- Pin a temporary view with `copilot_compare` and pass its `reference` back to compare a fresh image. A recent
+  `copilot_look` image ID also works for the same crop. Mark coordinates stay relative to your last look. Use
+  `text=true` to compare OCR lines or `expected` to check a whole line. Check the picture before reporting success.
+  `copilot_forget` releases the pin. `copilot_goto` selects a 1-based step and wakes a wait with `jump`.
+  Check `skipped` for unconfirmed steps even at the end of the list.
+- Turn a video into a searchable HTML guide with `media_guide` using `name`, optional `title` and up to 60
+  `steps` such as `[{"seconds":1.5,"note":"Open the menu"}]`. The saved guide links back to each moment.
 - Review the recent past with **Repasar** (`Shift+B`) or `clip_save` followed by `media_look` with the clip name and
   `at_seconds` (defaults to the first frame). Replaying a saved video does not interrupt the live player.
 - Settings (`settings_get` / `settings_set`): capture on/off, optional `capture_always_on`, device, audio input (HDMI/line), screenshot format, clip

@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from .agent_sources import SourceArgs, SourceBoundArgs, SourceUndoArgs, call_on_source
 from .enhance import DEFAULT_ENHANCE, EFFECT_KEYS, OFF, demo_sample, effects_on, normalize_enhance
 from .errors import BairdError
+from .guide import save_guide
 from .keyboard import input_status, keyboard_keys, keyboard_request, mouse_request, parse_keys, restart_input
 from .mouse_routines import MousePoint, MouseRoutine, RoutineStart
 from .hoard_link.agentkit import Empty, Tool, ann
@@ -35,6 +36,7 @@ watch_add makes a rule that watches a zone and alerts the person (through the Hu
 enhance_set turns the GPU enhancement on and chooses the effects (denoise, upscale, sharpen, interpolate, hdr): the live view, clips and recordings then use the enhanced picture (screen_look and screenshots stay the original). enhance_status shows what it does now and what each effect costs per frame; enhance_benchmark measures that cost on a sample; media_enhance writes an enhanced copy of a saved video.
 Copilot mode guides the person live on that screen: copilot_show draws steps over the live picture (a red dot where to click, boxes, arrows, the text to type, the keys to press) with one short instruction each as a subtitle under it, and Baird moves from step to step by itself by watching the screen, so send the whole plan in one call and let it wait (wait_s); it answers when the plan is done or the person needs you, with the picture. Its message is you talking to the person in the conversation beside the picture, where they can write back (event say). Point at things by the text they show ("click": "Guardar") whenever they have one: no look needed and it follows scrolling. copilot_look is the cheap way to see the screen while guiding (nothing is saved), copilot_find says where a text is, copilot_wait waits for the person, copilot_stop ends the session. The person clicks and types during guidance.
 Use input_status to check both Bluetooth devices in one USB scan. It reports USB presence, enabled state and paired connection, and each board's health: uptime, Bluetooth drops since it started and its latest error. A write waits a few seconds for a link that has just dropped. If a board stays without Bluetooth or stops answering, input_restart restarts it without touching the USB cable. A board reported with deaf=true has a blocked serial port: the other board keeps working, Baird restarts the blocked one through its drive within seconds, and input_restart asks again the same way. For 10 seconds after a restart Baird leaves the boards alone: input_status returns the last state with busy=true and a write waits.
+Pin a view with copilot_compare. Repeat with its reference or a recent look ID to compare a crop. Verify results visually. Use copilot_forget to release the pin and copilot_goto to revisit a step. Check skipped steps. media_guide creates an illustrated guide from saved video timestamps and notes.
 For a requested mouse move or single click, use mouse_move or mouse_click with x and y in 0..1 on the destination desktop, excluding capture borders. Check pointer alignment with mouse_move first.
 During an active HDMI session, focus the field and call copilot_type_text with text and preview_region around the draft (full HDMI coordinates). Inspect the returned image. If the image is missing or the draft has not appeared yet, look again without retyping. For a shortcut or any key that is not text (ctrl+enter, alt+tab, esc, arrows, f5, a sequence like ctrl+k ctrl+s) call copilot_press_keys with keys, and times to repeat it; it takes the same preview_region. The local /keyboard.html panel also supports typing and shortcuts. Each device has its own switch
 in Baird. An inactive device leaves visual copilot guidance available. GET /copilot describes both modes.
@@ -181,6 +183,20 @@ class RenameArgs(NameArg):
 VideoTime = Annotated[float, Field(strict=True, ge=0, allow_inf_nan=False)]
 
 
+class GuideStep(BaseModel):
+    seconds: VideoTime = Field(le=3_600_000)
+    note: str = Field("", max_length=1000)
+
+
+class GuideOptions(BaseModel):
+    title: str = Field("", max_length=160)
+    steps: list[GuideStep] = Field(min_length=1, max_length=60)
+
+
+class GuideArgs(NameArg, GuideOptions):
+    pass
+
+
 class SendOptions(BaseModel):
     message: str = Field("", max_length=4000, description="Text to leave in the chat's message box next to the file.")
     at_seconds: VideoTime | None = Field(None, description="Attach one video frame at this time (0 for the first).")
@@ -268,6 +284,21 @@ class EnhanceBenchArgs(EffectArgs):
     size: Literal["720p", "1080p"] = Field("720p", description="Picture size of the demo sample.")
     capture_source: SourceArgs | None = Field(None, description="Expected capture source when source=live.")
     frames: int = Field(150, ge=30, le=600, description="Frames the longer run of each measurement processes (a third of them for the shorter).")
+
+
+class CompareArgs(SourceBoundArgs):
+    reference: str = Field("", max_length=64, description="Omit to pin. Pass the pin ID or a recent copilot_look ID to compare.")
+    text: bool = Field(False, description="Report lines appearing and disappearing using local OCR.")
+    expected: str = Field("", max_length=240, description="Check for an entire line, ignoring case and whitespace.")
+    image: bool = True
+
+
+class ForgetArgs(SourceBoundArgs):
+    reference: str = Field(min_length=1, max_length=64)
+
+
+class GotoArgs(SourceBoundArgs):
+    step: int = Field(strict=True, ge=1)
 
 
 class CopilotLookArgs(SourceBoundArgs):
@@ -509,6 +540,9 @@ TOOLS: list[Tool] = [
          Empty, ann(draft_safe=True), lambda s, a: s.transcriber.detail.cancel()),
     Tool("media_list", _d("List screenshots, clips and recordings, newest first, with their paths."),
          ListArgs, ann(read_only=True), lambda s, a: {"items": s.library.list(a.kind, a.limit), "folder": s.settings.media_dir()}),
+    Tool("media_guide", _d("Create a searchable illustrated HTML guide from video timestamps and optional notes.",
+                           "Frames and notes stay in the local library. Each step links to the video."),
+         GuideArgs, ann(draft_safe=True), lambda s, a: save_guide(s.library, a), timeout_s=180),
     Tool("media_look", _d("Look at a saved screenshot, or a frame of a saved video, as an image."),
          LookFileArgs, ann(read_only=True), _look_file, timeout_s=30, capped=False),
     Tool("media_light_copy", _d("Make a smaller copy of a video (720p) for chats with upload limits; runs in the background.",
@@ -610,6 +644,14 @@ TOOLS: list[Tool] = [
     Tool("copilot_wait", _d("Wait until the person you are guiding needs you (plan done, help, a message, a missing text, the end).",
                             "Call it again while still_waiting is true; stop after a stopped event."),
          CopilotWaitArgs, ann(read_only=True), lambda s, a: s.copilot.wait(a.wait_s, each=a.each, look=a.look), timeout_s=190, capped=False),
+    Tool("copilot_compare", _d("Pin a view in memory or compare it with a fresh view and highlight changed areas.",
+                               "Use expected to check an OCR line. Do not infer success from a visual change. Coordinates of marks stay unchanged."),
+         CompareArgs, ann(), lambda s, a: s.copilot.compare(a.reference, text=a.text, expected=a.expected.strip(), image=a.image),
+         timeout_s=90, capped=False),
+    Tool("copilot_forget", _d("Release the pinned comparison view by its reference ID."),
+         ForgetArgs, ann(), lambda s, a: s.copilot.forget(a.reference)),
+    Tool("copilot_goto", _d("Revisit a step by number (starting at 1) without confirming skipped steps."),
+         GotoArgs, ann(), lambda s, a: s.copilot.goto(a.step)),
     Tool("copilot_look", _d("See a small live image of the selected source. With text=true, also list visible text and its positions.",
                             "Its pixels are the coordinates your next marks are read in. region zooms.", "mirar la pantalla, ver qué hay"),
          CopilotLookArgs, ann(read_only=True),
@@ -631,10 +673,11 @@ TOOLS: list[Tool] = [
 
 _LIVE_TOOLS = frozenset({
     "capture_retry", "screen_look", "snapshot_save", "clip_save", "record_start", "record_resume",
-    "transcribe_start", "watch_check", "copilot_show", "copilot_wait", "copilot_look", "copilot_find",
+    "transcribe_start", "watch_check", "copilot_show", "copilot_wait", "copilot_look", "copilot_find", "copilot_compare",
 })
 _SOURCE_TOOLS = _LIVE_TOOLS | {
     "capture_status", "record_pause", "record_stop", "transcribe_stop", "watch_add", "watch_update",
+    "copilot_forget", "copilot_goto",
     "watch_remove", "copilot_status", "copilot_stop", "enhance_benchmark",
 }
 

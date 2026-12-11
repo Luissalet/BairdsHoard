@@ -298,6 +298,7 @@ async function refreshStatus() {
   }
   const live = s === 'running';
   $('btn-shot').disabled = !live;
+  $('btn-compare').disabled = !live || $('btn-compare').dataset.busy === 'yes';
   if (player.meterWs?.readyState !== WebSocket.OPEN) showMonitorLevels(cap);
   $('btn-zone').disabled = !live;
   $('btn-clip').disabled = $('btn-replay').disabled = !live || state.savingClip;

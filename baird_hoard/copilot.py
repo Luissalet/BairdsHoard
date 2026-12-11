@@ -69,8 +69,8 @@ LOG_KEEP = 80               # lines of the conversation the page shows
 LOOK_SPACE_S = 900.0        # how long the last look stays the space coordinates are read in
 MAX_WAIT_S = 150.0
 TICK_S = 0.15
-ATTENTION = ("done", "help", "say", "stopped", "stalled", "anchor_missing")
-NEEDS_EYES = ("done", "help", "say", "stalled", "anchor_missing")
+ATTENTION = ("done", "help", "say", "stopped", "stalled", "anchor_missing", "jump")
+NEEDS_EYES = ("done", "help", "say", "stalled", "anchor_missing", "jump")
 
 
 def changed(a: Optional[bytes], b: Optional[bytes], box: Optional[list[float]] = None, size: tuple[int, int] = (TAP_W, TAP_H)) -> float:
@@ -353,10 +353,11 @@ class _Session:
                 self.say("step", step["say"], n=self.index + 1, hint=step["hint"], done=False)
                 step["_line"] = self.lines
 
-    def step_done(self, step: dict[str, Any]) -> None:
+    def step_done(self, step: dict[str, Any], done: bool = True) -> None:
+        step["_done"] = done
         for entry in self.log:
             if entry["id"] == step.get("_line"):
-                entry["done"] = True
+                entry["done"] = done
 
 
 class _Subscriber:
@@ -401,6 +402,8 @@ class Copilot:
         self._subs: list[_Subscriber] = []
         self._looks: "OrderedDict[str, dict[str, Any]]" = OrderedDict()
         self._last_look: Optional[str] = None
+        self._reference: Optional[dict[str, Any]] = None
+        self._reference_epoch = 0
         self._thread: Optional[threading.Thread] = None
         self._closed = threading.Event()
         self._res_lock = threading.Lock()
@@ -483,12 +486,15 @@ class Copilot:
             cfg = self._config()
             sess = self._session
             out: dict[str, Any] = {"enabled": cfg["enabled"], "rev": self._rev, "reads_text": bool(self.reader.available()), "session": None}
+            if self._reference:
+                out["reference"] = self._reference["id"]
             if sess is not None:
                 now = self.clock()
                 info: dict[str, Any] = {"id": sess.id, "agent": sess.agent, "goal": sess.goal, "status": sess.status, "index": sess.index,
                                         "count": len(sess.steps), "listening": sess.waiters > 0 or now - sess.agent_at < 20,
                                         "asked_help": sess.help_at is not None, "message": sess.message, "ended_by": sess.ended_by,
-                                        "steps": [{"say": s["say"]} for s in sess.steps], "step": None, "log": list(sess.log)}
+                                        "steps": [{"say": s["say"], "done": s.get("_done", False)} for s in sess.steps],
+                                        "step": None, "log": list(sess.log)}
                 if sess.status == "active" and sess.run is not None:
                     step, run = sess.steps[sess.index], sess.run
                     mode = step["_mode"]
@@ -522,6 +528,9 @@ class Copilot:
             if sess is None:
                 return {"session": "none"}
             out: dict[str, Any] = {"session": sess.status, "step": min(sess.index + 1, len(sess.steps)), "of": len(sess.steps)}
+            skipped = [i + 1 for i, step in enumerate(sess.steps[:sess.index]) if not step.get("_done")]
+            if skipped:
+                out["skipped"] = skipped
             if sess.status == "active" and sess.run is not None:
                 step = sess.steps[sess.index]
                 out["say"] = step["say"]
@@ -689,8 +698,12 @@ class Copilot:
             return "The session ended. Do not show anything else unless the person asks again."
         if "help" in kinds or "say" in kinds:
             return "The person needs you: read the event, look at the picture, answer with a message and show the corrected step(s)."
+        if sess.status == "done" and any(not step.get("_done") for step in sess.steps):
+            return "End of the list. Check skipped steps with the person before assuming the goal is complete."
         if sess.unanswered and not kinds:
             return "The person is still waiting for your answer (unanswered): reply with a message and, if needed, new steps."
+        if "jump" in kinds:
+            return "The selected step changed. Check the picture. Skipped steps have not been confirmed."
         if "anchor_missing" in kinds:
             return "A target is not on screen or is ambiguous. Look again and use a distinctive text or a new visual reference."
         if "stalled" in kinds:
@@ -747,8 +760,68 @@ class Copilot:
             out["_image"] = {"data": base64.b64encode(jpeg).decode("ascii"), "mime": "image/jpeg"}
         return out
 
+    def compare(self, reference: str = "", *, text: bool = False, expected: str = "", image: bool = True) -> dict[str, Any]:
+        """Pin a full view or compare a fresh picture with a named reference, without changing mark coordinates."""
+        from .visual_delta import compare_frames, compare_text
+
+        cfg = self._require_enabled()
+        publication = self.capture_publication()
+        with self._cond:
+            baseline = self._reference
+            previous = baseline if baseline and baseline["id"] == reference else self._looks.get(reference)
+            if reference and (not previous or not previous["jpeg"]):
+                raise BairdError("not_found", "La referencia ya no está disponible. Fija otra vista.")
+            epoch = self._reference_epoch
+        view = previous["view"] if previous else (0, 0, 1, 1)
+        crop = None if view == (0, 0, 1, 1) else dict(zip(("x", "y", "w", "h"), view), unit="fraction")
+        side = max(previous["size"]) if previous else int(cfg["look_side"])
+        with self.engine.request():
+            self.engine.wait_for_picture()
+            jpeg, w, h = self.library.grab_jpeg(crop, side, fresh=True)
+        now = self.clock()
+        if previous:
+            out, marked = compare_frames(previous["jpeg"], jpeg, image)
+            out.update(reference=reference, elapsed_s=round(now - previous["at"], 2))
+            if text or expected:
+                try:
+                    out["text"] = compare_text(self.reader, cfg["ocr_lang"], self.work_dir, previous["jpeg"], jpeg, expected)
+                except (BairdError, OSError) as exc:
+                    out["text_error"] = str(exc)
+        else:
+            reference = uuid.uuid4().hex[:12]
+            marked = jpeg
+            out = {"reference": reference, "space": [w, h], "pinned": True}
+        if image:
+            out["_image"] = {"data": base64.b64encode(marked).decode("ascii"), "mime": "image/jpeg"}
+        with publication, self._cond:
+            self._require_enabled()
+            if self._reference_epoch != epoch:
+                raise BairdError("conflict", "La sesión ha cambiado. Vuelve a fijar la referencia.")
+            if previous:
+                if previous is not self._reference and self._looks.get(reference) is not previous:
+                    raise BairdError("conflict", "La referencia ha caducado.")
+            else:
+                self._reference_epoch += 1
+                self._reference = {"id": reference, "view": view, "jpeg": jpeg, "at": now, "size": (w, h)}
+                self._publish()
+            if self._session:
+                self._session.touched = self.clock()
+        return out
+
+    def forget(self, reference: str) -> dict[str, bool]:
+        with self._cond:
+            if not self._reference or self._reference["id"] != reference:
+                raise BairdError("not_found", "La referencia ya no está disponible.")
+            self._reference = None
+            self._reference_epoch += 1
+            self._publish()
+            return {"forgotten": True}
+
     def clear_looks(self) -> None:
         with self._cond:
+            changed = self._reference is not None
+            self._reference = None
+            self._reference_epoch += 1
             self._looks.clear()
             self._last_look = None
             sess = self._session
@@ -757,11 +830,13 @@ class Copilot:
                     for m in step["marks"]:
                         if m.pop("_template", None) is not None:
                             m.update(x=None, y=None, box=None, region=None, state="hidden", tracking="expired")
+                changed = True
+            if changed:
                 self._publish()
 
     def look_image(self, look_id: str) -> bytes:
         with self._cond:
-            look = self._looks.get(look_id)
+            look = self._reference if self._reference and self._reference["id"] == look_id else self._looks.get(look_id)
         if look is None or not look["jpeg"]:
             raise BairdError("not_found", "That look is no longer kept.", "Look again.")
         return look["jpeg"]
@@ -807,6 +882,7 @@ class Copilot:
         with self._cond:
             sess = self._session
             if sess is None or sess.status == "stopped":
+                self.clear_looks()
                 return {"session": "none"}
             self._end(sess, by, str(repair(message) or "").strip()[:MAX_SAY])
         self._sync_resources()
@@ -814,8 +890,12 @@ class Copilot:
 
     # ------------------------------------------------------------------ the person's side
 
-    def user(self, action: str, text: str = "") -> dict[str, Any]:
-        """What the person does on the page: next, back, repeat, help, say (a line for the assistant) or stop."""
+    def goto(self, step: int) -> dict[str, Any]:
+        self.user("goto", step=step)
+        return self.status()
+
+    def user(self, action: str, text: str = "", step: int | None = None) -> dict[str, Any]:
+        """What the person does on the page: next, back, goto, repeat, help, say (a line for the assistant) or stop."""
         action = str(action or "").lower()
         text = str(text or "").strip()[:400]
         with self._cond:
@@ -823,6 +903,8 @@ class Copilot:
             if action == "stop":
                 if sess is not None and sess.status != "stopped":
                     self._end(sess, "user", "")
+                else:
+                    self.clear_looks()
             elif sess is None or sess.status == "stopped":
                 raise BairdError("not_found", "No hay ninguna guía en marcha.", status=409)
             else:
@@ -831,16 +913,19 @@ class Copilot:
                 if action == "next":
                     if sess.status == "active":
                         self._advance(sess, "user")
-                elif action == "back":
-                    if sess.index > 0:
-                        sess.index = min(sess.index, len(sess.steps)) - 1
+                elif action in ("back", "goto"):
+                    if action == "goto" and (type(step) is not int or not 1 <= step <= len(sess.steps)):
+                        raise _bad("Elige un paso de la guía actual.")
+                    if action == "goto" or sess.index > 0:
+                        sess.index = (step if action == "goto" else min(sess.index, len(sess.steps))) - 1
                         sess.status = "active"
                         sess.run = _Run(now)
+                        sess.step_done(sess.steps[sess.index], False)
                         for mark in sess.steps[sess.index]["marks"]:
                             if "_template" in mark:
                                 mark.update(x=None, y=None, box=None, region=None, state="hidden", tracking="waiting")
                         sess.step_shown()
-                        self._emit("back", step=sess.index + 1)
+                        self._emit("jump" if action == "goto" else "back", step=sess.index + 1)
                 elif action == "repeat":
                     if sess.status == "active":
                         sess.run = _Run(now)
@@ -857,7 +942,7 @@ class Copilot:
                     sess.ask({"event": "say", "text": text})
                     self._emit("say", text=text)
                 else:
-                    raise _bad(f"Unknown action: {action!r}.", "next, back, repeat, help, say or stop.")
+                    raise _bad(f"Unknown action: {action!r}.", "next, back, goto, repeat, help, say or stop.")
             self._publish()
         self._sync_resources()
         return self.state()
@@ -875,6 +960,7 @@ class Copilot:
         sess.ended_by = by
         sess.message = message
         sess.ended_at = self.clock()
+        self.clear_looks()
         self._emit("stopped", by=by)
         self._publish()
 
@@ -885,9 +971,12 @@ class Copilot:
         sess.step_done(sess.steps[sess.index])
         done = sess.index + 1
         sess.index = done
+        # A jump may have completed later steps before this one.
+        while sess.index < len(sess.steps) and sess.steps[sess.index].get("_done"):
+            sess.index += 1
         sess.touched = self.clock()
         self._emit("advanced", step=done, by=by)
-        if done >= len(sess.steps):
+        if sess.index >= len(sess.steps):
             sess.status = "done"
             sess.run = None
             self._emit("done", steps=len(sess.steps))
@@ -956,8 +1045,11 @@ class Copilot:
         """The person changed the copilot's settings: turning it off ends what is on screen."""
         with self._cond:
             sess = self._session
-            if not self._config()["enabled"] and sess is not None and sess.status != "stopped":
-                self._end(sess, "user", "")
+            if not self._config()["enabled"]:
+                if sess is not None and sess.status != "stopped":
+                    self._end(sess, "user", "")
+                else:
+                    self.clear_looks()
             self._publish()
         self._sync_resources()
 
@@ -1374,19 +1466,21 @@ Shortcuts and non-text keys: copilot_press_keys {{"keys":"ctrl+enter"}}; "ctrl+k
 Reuse one client. Pass preview_region={{"x":...,"y":...,"w":...,"h":...,"unit":"px"}} around the field in full HDMI
 coordinates to see the draft in the same response. If unclear, look again without retyping. Recheck boards on failure.
 
+POST /copilot/compare {{}} pins a view. Repeat with {{"reference":"ID","expected":"Saved"}} to see changes and check
+a whole OCR line. POST /copilot/forget {{"reference":"ID"}} releases it. POST /copilot/user {{"action":"goto","step":2}}
+skips without confirming. MCP: copilot_compare, copilot_forget, copilot_goto.
+
 ## The loop: one call per batch
 1. Look    GET  {base}/copilot/look.jpg            the screen as a JPEG (?w=1024 by default, ?region=x,y,w,h zooms)
            GET  {base}/copilot/text                every text on screen as "x,y text" lines, no picture (?q=Guardar finds one)
 2. Guide   POST {base}/copilot/show                {{"agent":"<your name>","goal":"...","message":"...","steps":[...],"wait_s":120}}
 3. Wait    POST {base}/copilot/wait                {{"wait_s":120}}   when you have nothing new to show
 4. End     POST {base}/copilot/stop                {{"message":"Listo"}}
-show/wait return events (done, help, say, anchor_missing, stalled, stopped), session state, next and optionally a
+show/wait return events (done, help, say, jump, anchor_missing, stalled, stopped), session state, next and optionally a
 fresh look_url. For still_waiting, wait again. Answer unanswered messages from the person.
 
-Visual guidance also accepts GET and returns JSON:
-  {base}/copilot/show?plan=<the same JSON, URL-encoded>
-  {base}/copilot/show?say=Pulsa+Guardar&click=Guardar&wait_s=60      one step, short form (&message=... talks)
-  {base}/copilot/wait?wait_s=60        {base}/copilot/stop?message=Listo
+GET also works: /copilot/show?plan=<URL-encoded JSON> or /copilot/show?say=Pulsa+Guardar&click=Guardar&wait_s=60
+  /copilot/wait?wait_s=60   /copilot/stop?message=Listo
 
 ## Steps
 {{"say":"Abre el menú Archivo","click":"Archivo"}}                 click on that text: Baird finds it on screen (OCR)
@@ -1413,8 +1507,7 @@ press Hecho or Atrás. "replace":false adds steps after the pending ones instead
 - Write "say" in the person's language as a short imperative. Ask them to type secrets. Never put secrets in marks.
 - Keep calling wait while active. Stop after stopped.
 
-MCP (Baird's connector) has the same as tools: copilot_look, copilot_show, copilot_wait, copilot_find,
-copilot_status, copilot_stop. They return the picture itself.
+MCP: copilot_look, copilot_show, copilot_wait, copilot_find, copilot_status, copilot_stop. Images are inline.
 Bodies are JSON (UTF-8). curl: curl -s {base}/copilot/show -d '{{"steps":[{{"say":"Pulsa Guardar","click":"Guardar"}}],"wait_s":120}}'
 PowerShell: $b = @{{steps=@(@{{say='Pulsa Guardar';click='Guardar'}});wait_s=120}} | ConvertTo-Json -Depth 8;
   Invoke-RestMethod {base}/copilot/show -Method Post -ContentType 'application/json' -Body ([Text.Encoding]::UTF8.GetBytes($b))

@@ -37,6 +37,13 @@ Otras teclas: `M` sonido, `F` pantalla completa (o doble clic en la imagen). Mie
 
 Si el driver de la capturadora deja de responder (puede pasar cuando el otro ordenador entra en reposo), el estado dice **La capturadora no responde**: desenchufa su USB, espera cinco segundos y vuelve a enchufarlo; Baird reintenta mientras haya demanda de captura.
 
+### Comparar, retomar y guardar una guía
+
+1. Pulsa **Fijar vista**, trabaja en el otro dispositivo y pulsa **Comparar**. El naranja marca hasta doce zonas de cambio. **Leer cambios de texto** muestra las líneas que han aparecido o desaparecido. Si escribes una línea completa, el OCR local comprueba si estaba antes y si sigue visible. Comprueba el resultado en la imagen, ya que el OCR puede equivocarse.
+2. Usa **Comparar de nuevo** para conservar la referencia o **Olvidar vista** para soltarla. Baird comparte una referencia temporal entre las pestañas y el asistente. Se pierde al parar la guía, desactivar el copiloto, perder la señal o cambiar de fuente.
+3. Pulsa el contador de pasos de la guía en directo para elegir uno. Los pasos omitidos quedan pendientes. Al final de la lista, **Retomar** te lleva al primero de ellos.
+4. En **Repasar**, marca instantes y escribe una nota debajo de cada imagen. **Guardar guía** crea un HTML en Recientes con hasta 60 imágenes, notas y enlaces al vídeo. Puedes imprimirlo o abrirlo sin conexión. Para que funcionen los saltos, conserva el vídeo junto al HTML con su nombre original. Busca una nota en Recientes para encontrar el instante. **Preparar borrador** incluye las notas con sus tiempos y la pregunta en Faustus.
+
 ## Dispositivo
 
 AVerMedia Live Gamer Portable Lite (GL310, USB `07CA:C835`); la Live Gamer Portable (C875) va por el mismo camino. Solo hace falta el driver: `AVer835_x64.inf` (v3.7.64.39, firmado WHQL) del paquete `GL310_3.7.x.39.zip` de AVerMedia. No se usa ninguna aplicación del fabricante. [docs/DEVICE.md](docs/DEVICE.md) explica cómo funciona la captura y por qué los programas de captura habituales no pueden abrir este dispositivo.
@@ -83,7 +90,8 @@ El Hub arranca y para la app desde su ficha, y el manifiesto `faustus-plugin.jso
 | Texto | `media_search`, `media_ocr`, `ocr_reindex` |
 | Faustus | Con `send_to_faustus`, usa `at_seconds` para un fotograma o `moments` para una secuencia de hasta 60 instantes en segundos. Puedes tomar los tiempos de `media_search` y añadir la pregunta en `message`. Las imágenes idénticas se adjuntan una sola vez y conservan todas sus marcas de tiempo. |
 | Vigilancia | `watch_list`, `watch_add`, `watch_update`, `watch_remove`, `watch_check`, `watch_events`, `hotkeys_status` |
-| Copilot | `copilot_show`, `copilot_wait`, `copilot_look`, `copilot_find`, `copilot_status`, `copilot_stop` |
+| Copilot | `copilot_show`, `copilot_wait`, `copilot_look`, `copilot_find`, `copilot_status`, `copilot_stop`, `copilot_compare`, `copilot_forget`, `copilot_goto` |
+| Guía ilustrada | `media_guide` recibe `name`, un título opcional en `title` y `steps` con `seconds` y `note`. |
 | Ajustes | `settings_get`, `settings_set` |
 
 `snapshot_save` y `screen_look` aceptan `region`. Los mismos manejadores sirven a la interfaz web (`POST /api/ui/call`) y a `POST /api/agent/call` (token Bearer en `data/mcp-token`).
@@ -93,6 +101,8 @@ El Hub arranca y para la app desde su ficha, y el manifiesto `faustus-plugin.jso
 La app lleva además procedimientos de la biblioteca de skills de la familia para los agentes que se conectan (`screen-capture-evidence`, `systematic-debugging`): aparecen en lo que el agente lee al conectarse, se leen con `skills_list` y `skill_read`, se buscan y asignan con `skills_library` y `skills_assign`, y se ofrecen como prompts. Se eligen en `/api/agent/skills/page` o en la pestaña Skills del Hub.
 
 ## API HTTP
+
+Envía `{}` a `POST /copilot/compare` para fijar la vista y luego `{"reference":"ID","expected":"Guardado"}` para compararla. También puedes usar el ID de una imagen reciente de `copilot_look` para comparar el mismo recorte. Usa `POST /copilot/forget` con la referencia fijada, `POST /copilot/user` con `{"action":"goto","step":2}` para volver a un paso y `POST /api/media/{name}/guide` con `{"steps":[{"seconds":1.5,"note":"Abrir menú"}]}` para guardar una guía.
 
 | Ruta | |
 |---|---|

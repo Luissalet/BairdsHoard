@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from ..agent_sources import CONTROL_LIFETIME, ControlTarget, ProfileSources, activation_required
-from ..agent_tools import RecordingOptions, SendOptions, TOOLS_BY_NAME
+from ..agent_tools import GuideOptions, RecordingOptions, SendOptions, TOOLS_BY_NAME
 from ..document_review import original_view
 from ..errors import BairdError
 from ..hoard_link import family
@@ -131,6 +131,11 @@ def ocr_reindex(request: Request):
 @router.post("/api/media/{name}/ocr")
 def media_ocr(request: Request, name: str):
     return tool(request, "media_ocr", {"name": name})
+
+
+@router.post("/api/media/{name}/guide")
+def media_guide(request: Request, name: str, body: GuideOptions):
+    return tool(request, "media_guide", {"name": name, **body.model_dump()})
 
 
 @router.post("/api/media/{name}/faustus")

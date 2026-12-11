@@ -8,7 +8,7 @@ import re
 from .errors import BairdError
 
 LIMIT = 32 * 1024 * 1024
-STAMP = re.compile(rb"<section><h2>(\d+:[0-5]\d\.\d)</h2>")
+STAMP = re.compile(rb"<section><h2>(\d+:[0-5]\d\.\d{1,3})</h2>")
 
 
 @lru_cache(maxsize=8)

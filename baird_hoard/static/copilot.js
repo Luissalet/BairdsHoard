@@ -55,8 +55,8 @@
     return data;
   }
 
-  async function act(action, text) {
-    try { apply(await call('/copilot/user', { action, text: text || '' })); }
+  async function act(action, text, step) {
+    try { apply(await call('/copilot/user', { action, text: text || '', step })); }
     catch (err) { note(err.message, 'err'); }
   }
 
@@ -95,6 +95,7 @@
     if (ui.state && state.rev < ui.state.rev && state.session && ui.state.session && state.session.id === ui.state.session.id) return;
     const before = ui.state && ui.state.session;
     ui.state = state;
+    if (typeof comparisonState === 'function') comparisonState(state);
     if (!state.session || !before || before.id !== state.session.id || before.index !== state.session.index) closeAsk();
     render();
   }
@@ -325,10 +326,13 @@
     dock.hidden = !session || within;
     if (!session) return;
     const step = session.status === 'active' ? session.step : null;
-    const who = el('div', 'cp-who');
+    const who = el('button', 'cp-who');
+    who.setAttribute('aria-expanded', String(ui.listOpen));
+    who.setAttribute('aria-label', 'Ver o elegir un paso');
+    const skipped = session.steps.filter((s, i) => i < session.index && !s.done).length;
     who.dataset.listening = session.listening ? '1' : '0';
     who.title = (session.goal ? `${session.goal}\n` : '') + (session.listening ? 'El copilot está atento.' : 'El copilot no está escuchando ahora.') + '\nPulsa para ver los pasos.';
-    who.append(el('b', '', session.status === 'active' ? `${session.index + 1}/${session.count}` : session.status !== 'done' ? '■' : session.count ? '✓' : '…'));
+    who.append(el('b', '', session.status === 'active' ? `${session.index + 1}/${session.count}` : session.status !== 'done' ? '■' : skipped ? '…' : session.count ? '✓' : '…'));
     const name = el('span');
     name.append(el('i', 'cp-ear'), session.agent || 'Copilot');
     who.append(name);
@@ -380,7 +384,11 @@
         body.append(message);
       }
     } else if (session.status === 'done') {
-      body.append(el('div', 'cp-say', said || (session.count ? 'Hecho.' : 'El copilot está contigo.')));
+      body.append(el('div', 'cp-say', said || (skipped ? 'Fin de la lista.' : session.count ? 'Hecho.' : 'El copilot está contigo.')));
+      if (skipped) {
+        const resume = session.steps.findIndex(s => !s.done) + 1;
+        acts.append(button(`Retomar · ${resume}`, 'Ir al primer paso pendiente', () => act('goto', '', resume)));
+      }
       const waiting = session.count ? 'El copilot está mirando cómo ha quedado…' : 'El copilot está preparando los pasos…';
       body.append(el('div', 'cp-mode', session.listening ? waiting : 'El copilot no está escuchando: dile en su chat que siga.'));
       if (session.count) acts.append(button('←', 'Volver al último paso (←)', () => act('back')));
@@ -394,7 +402,13 @@
     if (ui.listOpen && session.steps.length) {
       const list = el('ol', 'cp-steps');
       session.steps.forEach((s, i) => {
-        const li = el('li', i < session.index ? 'cp-done' : i === session.index && session.status === 'active' ? 'cp-now' : '', `${i + 1}. ${s.say}`);
+        const current = i === session.index && session.status === 'active';
+        const li = el('li', s.done ? 'cp-done' : current ? 'cp-now' : '');
+        const jump = el('button', '', `${i + 1}. ${s.say}${s.done ? ' ✓' : ''}`);
+        jump.disabled = current || session.status === 'stopped';
+        if (current) jump.setAttribute('aria-current', 'step');
+        jump.onclick = () => { ui.listOpen = false; act('goto', '', i + 1); };
+        li.append(jump);
         list.append(li);
       });
       body.append(list);

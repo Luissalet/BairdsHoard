@@ -6,8 +6,11 @@ function openReplay(item) {
   const player = $('replay-video');
   const list = $('replay-list');
   const question = $('replay-question');
+  const title = $('guide-title');
+  const link = $('guide-link');
   const selected = new Map();
   const times = () => [...selected.keys()].sort((a, b) => a - b);
+  const steps = () => times().map(seconds => ({seconds, note: selected.get(seconds).querySelector('input').value.trim()}));
   let busy = false;
   let closed = false;
 
@@ -23,11 +26,12 @@ function openReplay(item) {
     const ready = Number.isFinite(player.duration) && player.duration > 0;
     $('replay-count').textContent = `Instantes elegidos (${selected.size})`;
     $('replay-empty').hidden = selected.size > 0;
-    $('replay-send').disabled = busy || !selected.size;
+    $('guide-save').disabled = $('replay-send').disabled = busy || !selected.size;
+    title.disabled = busy;
     $('replay-three').disabled = $('replay-mark').disabled = busy || !ready;
     $('replay-next').disabled = $('replay-back').disabled = !ready;
     question.disabled = busy;
-    list.querySelectorAll('.danger').forEach(button => { button.disabled = busy; });
+    list.querySelectorAll('.danger, input').forEach(control => { control.disabled = busy; });
   }
   function lastTime() {
     return Math.max(0, Math.min(player.duration, item.duration || Infinity) - 0.001);
@@ -56,7 +60,11 @@ function openReplay(item) {
       if (!selected.size) note('El vídeo se conserva en Recientes.');
       update();
     };
-    row.append(go, remove);
+    const caption = document.createElement('input');
+    caption.maxLength = 1000;
+    caption.placeholder = 'Nota para este paso';
+    caption.setAttribute('aria-label', `Nota de ${stamp(t)}`);
+    row.append(go, remove, caption);
     selected.set(t, row);
     list.replaceChildren(...times().map(time => selected.get(time)));
     row.scrollIntoView({block: 'nearest'});
@@ -75,7 +83,7 @@ function openReplay(item) {
         if (closed) return;
         add(t, frame._image);
       }
-      note('Se adjuntarán solo las imágenes marcadas, en orden.');
+      note('Las imágenes y sus notas irán en orden en la guía o en el borrador.');
     } catch (err) {
       if (!closed) note(err.message, true);
     } finally {
@@ -85,6 +93,28 @@ function openReplay(item) {
   }
 
   $('replay-name').textContent = item.name;
+  title.value = '';
+  link.hidden = true;
+  link.removeAttribute('href');
+  $('guide-save').onclick = async () => {
+    busy = true;
+    update();
+    note('Guardando la guía en Recientes…');
+    try {
+      const guide = await callTool('media_guide', {name: item.name, title: title.value, steps: steps()});
+      refreshList(true);
+      if (closed) return;
+      link.href = guide.url;
+      link.hidden = false;
+      note('Guía guardada. Puedes abrirla, imprimirla o buscar las notas en Recientes.');
+    } catch (err) {
+      if (!closed) note(err.message, true);
+      else fail(err);
+    } finally {
+      busy = false;
+      if (!closed) update();
+    }
+  };
   question.value = '';
   list.replaceChildren();
   const hits = $('replay-hits');
@@ -109,7 +139,10 @@ function openReplay(item) {
     update();
     note('Preparando el borrador en Faustus…');
     try {
-      const draft = await callTool('send_to_faustus', {name: item.name, moments: times(), message: question.value.trim()});
+      const notes = steps().filter(p => p.note).map(p => `[${stamp(p.seconds)}] ${p.note}`);
+      const message = [question.value.trim(), ...notes].filter(Boolean).join('\n');
+      if (message.length > 4000) throw new Error('La pregunta y las notas superan 4000 caracteres. Acórtalas o guarda la guía completa.');
+      const draft = await callTool('send_to_faustus', {name: item.name, moments: times(), message});
       if (!closed) dialog.close();
       showFaustusDraft(draft, 'Borrador con los instantes elegidos.');
     } catch (err) {
@@ -126,6 +159,7 @@ function openReplay(item) {
     player.load();
     list.replaceChildren();
     selected.clear();
+    title.value = '';
     question.value = '';
   };
   player.ontimeupdate = () => { $('replay-time').textContent = stamp(player.currentTime); };

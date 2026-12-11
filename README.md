@@ -41,6 +41,13 @@ If the device's driver stops responding (it can happen when the other computer g
 **La capturadora no responde**: unplug the device's USB cable, wait five seconds and plug it back in; Baird retries
 while capture is requested.
 
+### Compare views, revisit steps and save a guide
+
+1. Choose **Fijar vista**, work on the other device, then choose **Comparar**. Up to twelve changed areas appear in orange. **Leer cambios de texto** lists lines that appeared or disappeared. Enter a whole line to check its presence before and after. Check the picture as well, since local OCR can misread labels.
+2. **Comparar de nuevo** keeps the original view. **Olvidar vista** releases it. The tabs and the assistant share one temporary pin. Stopping guidance, disabling Copilot, losing the signal or switching sources clears it.
+3. Click the step counter in live guidance to select a step. Skipped steps remain unconfirmed. At the end, **Retomar** takes you to the first pending step.
+4. In **Repasar**, mark moments and add a note below each picture. **Guardar guía** saves a printable HTML guide with up to 60 embedded images, notes and video links in Recents. Keep the original video next to the file under its original name for offline playback. Search for a note in Recents to find the moment. **Preparar borrador** includes timestamped notes and the question in a Faustus draft.
+
 ## Hardware
 
 AVerMedia Live Gamer Portable Lite (GL310, USB id `07CA:C835`); the Live Gamer Portable (C875) uses the same path.
@@ -95,7 +102,8 @@ The Hub starts and stops the app from its tile and the plugin manifest `faustus-
 | Text | `media_search`, `media_ocr`, `ocr_reindex` |
 | Faustus | `send_to_faustus` accepts either `at_seconds` for one frame or `moments` for up to 60 times in seconds. Use times from `media_search` and pass a question in `message`. Identical images are attached once with all their timestamps. |
 | Watch | `watch_list`, `watch_add`, `watch_update`, `watch_remove`, `watch_check`, `watch_events`, `hotkeys_status` |
-| Copilot | `copilot_show`, `copilot_wait`, `copilot_look`, `copilot_find`, `copilot_status`, `copilot_stop` |
+| Copilot | `copilot_show`, `copilot_wait`, `copilot_look`, `copilot_find`, `copilot_status`, `copilot_stop`, `copilot_compare`, `copilot_forget`, `copilot_goto` |
+| Illustrated guide | `media_guide` takes `name`, optional `title` and `steps` with `seconds` and `note`. |
 | Settings | `settings_get`, `settings_set` |
 
 `snapshot_save` and `screen_look` accept a `region`. The same handlers serve the web UI (`POST /api/ui/call`) and `POST /api/agent/call` (Bearer token
@@ -106,6 +114,8 @@ Use `source_list` to read the available modes and the selected display. `source_
 This app carries procedures from the skill library of the family's workspace for the agents that connect to it: `screen-capture-evidence`, `systematic-debugging`. They are named in what an agent reads on connecting, read with `skills_list` and `skill_read`, searched and assigned with `skills_library` and `skills_assign`, and offered as prompts. The person chooses them on the skills page (`/api/agent/skills/page`) or in the Hub's Skills tab; the `skills` block of `faustus-plugin.json` holds what the app asks for by default.
 
 ## HTTP API
+
+Send `{}` to `POST /copilot/compare` to pin a view, then `{"reference":"ID","expected":"Saved"}` to compare. Pass a recent `copilot_look` image ID to compare the same crop. Use `POST /copilot/forget` with the pinned reference, `POST /copilot/user` with `{"action":"goto","step":2}` to revisit a step, and `POST /api/media/{name}/guide` with `{"steps":[{"seconds":1.5,"note":"Open menu"}]}` to save a guide.
 
 | Route | |
 |---|---|

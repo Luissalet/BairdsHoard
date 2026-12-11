@@ -82,6 +82,7 @@
 .cp-hud.cp-top { bottom: auto; top: 14px; }
 .cp-hud.cp-ended { opacity: .92; }
 .cp-who {
+  border: 0; font: inherit;
   display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 2px; padding: 8px 14px; flex: none;
   background: var(--cp-red, #ff3b30); color: #fff; min-width: 76px; text-align: center;
 }
@@ -128,6 +129,9 @@
 .cp-steps li { color: rgba(255,255,255,.55); }
 .cp-steps li.cp-done { text-decoration: line-through; opacity: .7; }
 .cp-steps li.cp-now { color: #fff; font-weight: 600; }
+.cp-steps button { width: 100%; font: inherit; color: inherit; text-decoration: inherit; text-align: left; background: transparent; padding: 6px; border: 0; border-radius: 4px; }
+.cp-steps button:enabled { cursor: pointer; }
+.cp-steps button:enabled:hover, .cp-steps button:focus-visible { background: rgba(130,150,180,.23); }
 @media (prefers-reduced-motion: reduce) {
   .cp-ring { animation: none; opacity: .8; transform: scale(.6); }
   .cp-box, .cp-arrow, .cp-open[data-on="1"] .cp-led { animation: none; }

@@ -654,6 +654,76 @@ def test_a_step_that_takes_too_long_and_a_session_nobody_touches(rig):
     assert out["session"] == "stopped" and out["by"] == "idle"
 
 
+def test_jump_does_not_confirm_skipped_steps_and_wakes_the_guide(rig):
+    rig.show({"steps": [{"say": label, "until": "manual"} for label in ("A", "B", "C")]})
+    for bad in [True, 0, 4, "1", None]:
+        with pytest.raises(BairdError):
+            rig.user("goto", step=bad)
+    assert rig.goto(3)["skipped"] == [1, 2]
+    reply = rig.wait(0, look="never")
+    assert reply["events"][-1] == {"event": "jump", "step": 3}
+    assert "still_waiting" not in reply
+    rig.user("next")
+    assert rig.status()["skipped"] == [1, 2]
+    assert [s["done"] for s in rig.state()["session"]["steps"]] == [False, False, True]
+    rig.goto(1)
+    rig.user("next")
+    rig.user("back")
+    assert not rig.state()["session"]["steps"][0]["done"]
+    rig.user("next")
+    rig.user("next")
+    assert rig.status()["session"] == "done" and "skipped" not in rig.status()
+    rig.stop()
+    with pytest.raises(BairdError):
+        rig.goto(2)
+
+
+def test_pin_compare_crop_forget_and_revoke(rig, tmp_path, monkeypatch):
+    import cv2
+    import numpy as np
+
+    frame = np.zeros((180, 320, 3), dtype=np.uint8)
+    requests = []
+
+    def grab(region, side, *, fresh=False):
+        requests.append((region, side, fresh))
+        return cv2.imencode(".jpg", frame)[1].tobytes(), 320, 180
+
+    monkeypatch.setattr(rig.library, "grab_jpeg", grab)
+    crop = rig.look(region=[50, 50, 320, 180])
+    pin = rig.compare(image=False)
+    ref = pin["reference"]
+    assert "_image" not in pin and rig.state()["reference"] == ref
+    assert not rig.compare(ref)["changed"]
+    assert rig._last_look == crop["look"]
+    frame[50:100, 120:150, 2] = 255
+    lines = iter(["No guardado", "GUARDADO"])
+    monkeypatch.setattr(rig.reader, "read", lambda path, lang: {"lines": [[0, 0, 1, 1, next(lines)]]})
+    out = rig.compare(crop["look"], expected="Guardado")
+    assert requests[0][0] == requests[-1][0] and requests[-1][2]
+    assert out["changed"] and out["count"] == 1 and 2 < out["percent"] < 4
+    assert not out["text"]["was_visible"] and out["text"]["visible"]
+    assert out["text"]["appeared"] == ["GUARDADO"] and not list(tmp_path.iterdir())
+    with pytest.raises(BairdError):
+        rig.forget("obsolete")
+    rig.forget(ref)
+    with pytest.raises(BairdError):
+        rig.compare(ref)
+    ref = rig.compare()["reference"]
+    rig.stop()
+    with pytest.raises(BairdError):
+        rig.look_image(ref)
+
+    def revoked(*args, **kwargs):
+        rig.clear_looks()
+        return grab(*args, **kwargs)
+
+    monkeypatch.setattr(rig.library, "grab_jpeg", revoked)
+    with pytest.raises(BairdError, match="sesión"):
+        rig.compare()
+    assert not rig.state().get("reference")
+
+
 def test_turned_off_means_no_assistant_draws(rig):
     rig.settings["copilot"]["enabled"] = False
     for call in (lambda: rig.show({"steps": ["x"]}), rig.look, rig.texts):

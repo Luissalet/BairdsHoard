@@ -22,7 +22,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from ..agent_sources import call_on_source
 from ..copilot import brief
 from ..errors import BairdError
-from .deps import services
+from .deps import services, tool
 
 
 class Utf8Json(JSONResponse):
@@ -234,12 +234,23 @@ async def copilot_stop_get(request: Request, message: str = ""):
     return await run_in_threadpool(services(request).copilot.stop, message)
 
 
+@router.post("/copilot/compare")
+async def copilot_compare(request: Request):
+    out = await run_in_threadpool(tool, request, "copilot_compare", await _body(request))
+    return Utf8Json(out, headers=NO_STORE)
+
+
+@router.post("/copilot/forget")
+async def copilot_forget(request: Request):
+    return await run_in_threadpool(tool, request, "copilot_forget", await _body(request))
+
+
 @router.post("/copilot/user")
 async def copilot_user(request: Request):
     """The person's buttons on Baird's page: next, back, repeat, help, say, stop."""
     body = await _body(request)
     copilot = services(request).copilot
-    return await run_in_threadpool(copilot.user, str(body.get("action") or ""), str(body.get("text") or ""))
+    return await run_in_threadpool(copilot.user, str(body.get("action") or ""), str(body.get("text") or ""), body.get("step"))
 
 
 @router.post("/copilot/overlay")

@@ -79,6 +79,7 @@
           <button class="btn big" id="btn-rec-pause" hidden>Pausar</button>
           <span class="rec-timer" id="rec-timer" role="timer" aria-label="Tiempo de grabación" title="Tiempo de grabación" hidden>00:00</span>
         </div>
+        <button class="btn big" id="btn-compare" hidden disabled title="Fijar la imagen actual en memoria para ver qué cambia">Fijar vista</button>
         <button class="btn big" id="btn-transcribe" disabled>Transcribir</button>
         <span class="spacer"></span>
         <span class="meta" id="meta"></span>
@@ -113,6 +114,31 @@
     </aside>
   </main>
 
+  <dialog id="comparison" class="dialog wide" aria-labelledby="compare-title">
+    <div class="dialog-body">
+      <header class="replay-heading">
+        <h2 id="compare-title">Cambios en pantalla</h2>
+        <button class="btn ghost" id="compare-close">Cerrar</button>
+      </header>
+      <div class="compare-grid">
+        <div>Vista fijada<img id="compare-before" alt="Vista de referencia"></div>
+        <div>Ahora · cambios en naranja<img id="compare-after" alt="Vista reciente con zonas resaltadas"></div>
+      </div>
+      <div id="compare-status" role="status"></div>
+      <div class="replay-tools">
+        <label><input id="compare-text" type="checkbox"> Leer cambios de texto</label>
+        <input id="compare-expected" aria-label="Línea de texto que debe aparecer" maxlength="240" placeholder="Comprobar línea completa…">
+        <button class="btn primary" id="compare-update">Comparar de nuevo</button>
+      </div>
+      <div id="compare-result" hidden></div>
+      <div class="replay-tools">
+        <button class="btn" id="compare-replace">Fijar una vista nueva</button>
+        <button class="btn danger" id="compare-forget">Olvidar vista</button>
+        <span class="row-note">Se borra al parar la guía o perder la señal.</span>
+      </div>
+    </div>
+  </dialog>
+
   <dialog id="replay" class="dialog wide" aria-labelledby="replay-title">
     <div class="dialog-body">
       <header class="replay-heading">
@@ -129,6 +155,11 @@
             <button class="btn accent" id="replay-mark">Marcar instante</button>
           </div>
           <div id="replay-hits" class="replay-tools" hidden></div>
+          <div class="replay-tools">
+            <input id="guide-title" maxlength="160" placeholder="Título de la guía" aria-label="Título de la guía">
+            <button id="guide-save" class="btn" disabled>Guardar guía</button>
+            <a id="guide-link" class="btn" hidden target="_blank" rel="noopener">Abrir guía</a>
+          </div>
         </div>
         <div class="replay-selection">
           <h3 id="replay-count">Instantes elegidos</h3>
@@ -353,6 +384,7 @@
   <script src="/app.js"></script>
   <script src="/replay.js"></script>
   <script src="/review.js"></script>
+  <script src="/comparison.js"></script>
   <script src="/copilot.js"></script>
 </body>
 </html>
