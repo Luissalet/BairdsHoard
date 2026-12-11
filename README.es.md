@@ -24,7 +24,7 @@ Baird's Hoard convierte una capturadora HDMI en una herramienta para trabajar co
 | **Recientes** | Cada archivo aparece al momento en la lista lateral: arrastra la tarjeta a un chat, un correo o una carpeta (en la ventana Hoard es un arrastre de archivo real), o pulsa **Copiar** y pega con Ctrl+V. **Explorador** lo muestra, **Ligera** hace una copia 720p para chats con límite de tamaño y **Borrar** lo manda a la papelera. Los archivos borrados fuera de Baird se quitan del índice de medios al actualizar la lista. |
 | **Zona** (`Z`) | Arrastra un rectángulo sobre el directo y guarda solo esa zona. Los asistentes pasan `region`. |
 | **Anotar** | Flechas, recuadros y texto sobre una captura; se guarda como archivo nuevo «(anotada)» y el original no se toca. Se puede mandar directo a Faustus. |
-| **Enviar a Faustus** | Abre un chat nuevo de Faustus con la captura o el clip adjunto, listo para enviar. |
+| **Enviar a Faustus** | El botón **Faustus** adjunta el archivo completo a un chat nuevo. En los resultados de búsqueda de un vídeo, **Enviar fotograma** adjunta solo la imagen de ese instante. El borrador incluye el nombre del vídeo y el segundo elegido. |
 | **Buscar por texto** | Busca en capturas, transcripciones y texto visible de las grabaciones. La primera búsqueda indexa los informes y activa el OCR de Windows para los vídeos de la biblioteca. El índice se actualiza en segundo plano. Cada resultado incluye el fragmento y los segundos donde aparece. Pulsa un tiempo para abrir el vídeo o, si falta la grabación, su vista en el informe. |
 | **Vigilar** | Reglas que avisan cuando una zona cambia (o se queda quieta) o cuando aparece o desaparece un texto; el aviso guarda una captura, emite `baird.watch` en el bus de la familia y notifica por el Hub. |
 | **Vista mini** (`P`) | Ventana picture-in-picture siempre encima para vigilar el otro ordenador. |
@@ -80,7 +80,7 @@ El Hub arranca y para la app desde su ficha, y el manifiesto `faustus-plugin.jso
 | Captura | `capture_status`, `screen_look`, `snapshot_save`, `clip_save`, `record_start`, `record_pause`, `record_resume`, `record_stop` |
 | Biblioteca | `media_list`, `media_look`, `media_light_copy`, `media_copy`, `media_reveal`, `media_rename`, `media_delete`, `jobs_list` |
 | Texto | `media_search`, `media_ocr`, `ocr_reindex` |
-| Faustus | `send_to_faustus` |
+| Faustus | `send_to_faustus` admite `at_seconds` igual a `moments[].seconds` de `media_search` para adjuntar un fotograma. El valor 0 elige el primero. |
 | Vigilancia | `watch_list`, `watch_add`, `watch_update`, `watch_remove`, `watch_check`, `watch_events`, `hotkeys_status` |
 | Copilot | `copilot_show`, `copilot_wait`, `copilot_look`, `copilot_find`, `copilot_status`, `copilot_stop` |
 | Ajustes | `settings_get`, `settings_set` |
@@ -102,7 +102,7 @@ La app lleva además procedimientos de la biblioteca de skills de la familia par
 | `GET /api/media`, `GET /media/{name}`, `GET /api/thumb/{name}` | biblioteca, archivos, miniaturas |
 | `POST /api/media/{name}/copy` · `/reveal` · `/light` · `/rename`, `DELETE /api/media/{name}` | acciones sobre archivos |
 | `POST /api/snapshot` con `{"region": {x,y,w,h,unit}}` | captura de una zona |
-| `POST /api/media/{name}/annotate` · `/faustus` · `/ocr` | copia anotada (PNG como data URL), envío a Faustus, lectura de texto |
+| `POST /api/media/{name}/annotate` · `/faustus` · `/ocr` | copia anotada (PNG como data URL), envío a Faustus (`at_seconds` opcional para un fotograma), lectura de texto |
 | `GET /api/search?q=`, `GET /api/ocr/status`, `POST /api/ocr/reindex` | búsqueda por texto en las capturas |
 | `GET/POST /api/watch`, `PUT/DELETE /api/watch/{id}`, `POST /api/watch/{id}/check`, `GET /api/watch/events` | reglas de vigilancia |
 | `GET /api/hotkeys` | estado del ayudante de atajos globales |

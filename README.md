@@ -26,7 +26,7 @@ Baird's Hoard turns an HDMI capture device into a tool for working with another 
 | **Recent files** | Every file appears at once in the side list: drag the card into a chat, a mail or a folder (inside the Hoard window this is a real file drag), or press **Copy** and paste with Ctrl+V. **Explorer** shows it, **Light** makes a 720p copy for chats with upload limits, **Delete** sends it to the Recycle Bin. Files removed outside Baird are cleared from the media index when the list refreshes. |
 | **Zone** (`Z`) | Drag a rectangle over the live view and save only that area (screenshot of a zone). Assistants pass `region`. |
 | **Annotate** | Arrows, boxes and text over a screenshot; saved as a new "(anotada)" file, the original is never touched. Optionally send it straight to Faustus. |
-| **Send to Faustus** | Opens a new Faustus chat with the screenshot or clip attached, ready to send. |
+| **Send to Faustus** | **Faustus** attaches the whole file to a new chat. In video search results, **Enviar fotograma** attaches just the frame at that time. The draft includes the video name and timestamp. |
 | **Search by text** | Search screenshots, transcripts and the visible text of library recordings. The first search indexes saved reports and starts local Windows OCR for existing videos. Indexing continues in the background. Each matching timestamp opens the video with an excerpt. If the video is unavailable, open the original view in the report. |
 | **Watch** | Rules that alert when a zone changes (or stays still) or when text appears/disappears; an alert saves a picture, emits `baird.watch` on the family bus and notifies through the Hub. |
 | **Mini view** (`P`) | Always-on-top Picture-in-Picture window to keep an eye on the other computer. |
@@ -92,7 +92,7 @@ The Hub starts and stops the app from its tile and the plugin manifest `faustus-
 | Capture | `capture_status`, `screen_look`, `snapshot_save`, `clip_save`, `record_start`, `record_pause`, `record_resume`, `record_stop` |
 | Library | `media_list`, `media_look`, `media_light_copy`, `media_copy`, `media_reveal`, `media_rename`, `media_delete`, `jobs_list` |
 | Text | `media_search`, `media_ocr`, `ocr_reindex` |
-| Faustus | `send_to_faustus` |
+| Faustus | `send_to_faustus` accepts `at_seconds` from `media_search` → `moments[].seconds` to attach one video frame. Use 0 for the first frame. |
 | Watch | `watch_list`, `watch_add`, `watch_update`, `watch_remove`, `watch_check`, `watch_events`, `hotkeys_status` |
 | Copilot | `copilot_show`, `copilot_wait`, `copilot_look`, `copilot_find`, `copilot_status`, `copilot_stop` |
 | Settings | `settings_get`, `settings_set` |
@@ -115,7 +115,7 @@ This app carries procedures from the skill library of the family's workspace for
 | `GET /api/media`, `GET /media/{name}`, `GET /api/thumb/{name}` | library, files, thumbnails |
 | `POST /api/media/{name}/copy` · `/reveal` · `/light` · `/rename`, `DELETE /api/media/{name}` | file actions |
 | `POST /api/snapshot` with `{"region": {x,y,w,h,unit}}` | zone screenshot |
-| `POST /api/media/{name}/annotate` · `/faustus` · `/ocr` | annotated copy (PNG data URL), send to Faustus, read text |
+| `POST /api/media/{name}/annotate` · `/faustus` · `/ocr` | annotated copy (PNG data URL), send to Faustus (optional `at_seconds` for one frame), read text |
 | `GET /api/search?q=`, `GET /api/ocr/status`, `POST /api/ocr/reindex` | text search over screenshots |
 | `GET/POST /api/watch`, `PUT/DELETE /api/watch/{id}`, `POST /api/watch/{id}/check`, `GET /api/watch/events` | screen watch rules |
 | `GET /api/hotkeys` | global shortcut helper status |

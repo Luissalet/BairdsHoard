@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from ..agent_sources import CONTROL_LIFETIME, ControlTarget, ProfileSources, activation_required
-from ..agent_tools import RecordingOptions, TOOLS_BY_NAME
+from ..agent_tools import RecordingOptions, SendOptions, TOOLS_BY_NAME
 from ..document_review import original_view
 from ..errors import BairdError
 from ..hoard_link import family
@@ -56,10 +56,6 @@ class SnapshotBody(BaseModel):
 
 class AnnotateBody(BaseModel):
     data: str = Field(..., min_length=20, description="The annotated picture as a PNG data URL or plain base64.")
-
-
-class SendBody(BaseModel):
-    message: str = Field("", max_length=4000)
 
 
 class WatchBody(BaseModel):
@@ -138,9 +134,9 @@ def media_ocr(request: Request, name: str):
 
 
 @router.post("/api/media/{name}/faustus")
-def media_faustus(request: Request, name: str, body: SendBody | None = None):
-    """New Faustus chat with the file attached; returns the chat's url."""
-    return tool(request, "send_to_faustus", {"name": name, "message": body.message if body else ""})
+def media_faustus(request: Request, name: str, body: SendOptions | None = None):
+    """Create a Faustus draft with the file or a single video frame."""
+    return tool(request, "send_to_faustus", {"name": name, **(body or SendOptions()).model_dump()})
 
 
 @router.get("/api/watch")

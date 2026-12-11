@@ -495,11 +495,25 @@ function card(item) {
       if (isVideo) {
         link.href = '/media/' + encodeURIComponent(item.name) + '#t=' + hit.seconds;
         link.target = '_blank'; link.rel = 'noopener';
+        const send = document.createElement('button');
+        send.type = 'button';
+        send.className = 'btn small';
+        send.textContent = 'Enviar fotograma';
+        send.title = `Adjuntar solo el fotograma de ${stamp} a un borrador de Faustus`;
+        send.setAttribute('aria-label', `Enviar fotograma de ${stamp} a Faustus`);
+        send.addEventListener('click', async () => {
+          send.disabled = true;
+          try { await sendToFaustus(item, hit.seconds); }
+          catch (err) { fail(err); }
+          finally { send.disabled = false; }
+        });
+        row.append(link, ' ', send);
       } else {
         link.type = 'button';
         link.addEventListener('click', () => openDocumentReview(item, hit.view));
+        row.append(link);
       }
-      row.append(link, document.createTextNode(' ' + [hit.context,hit.snippet].filter(Boolean).join(' · ')));
+      row.append(' ' + [hit.context,hit.snippet].filter(Boolean).join(' · '));
       container.append(row);
     };
     item.moments.forEach((hit, index) => appendMoment(hit, index < 2 ? list : rest));
@@ -1213,14 +1227,15 @@ $('textview-copy').addEventListener('click', async () => {
 
 // ---------------------------------------------------------------- send to Faustus
 
-async function sendToFaustus(item) {
-  toast(`Enviando ${item.name} a Faustus…`);
-  const r = await api(`/api/media/${encodeURIComponent(item.name)}/faustus`, { method: 'POST', body: { message: '' } });
+async function sendToFaustus(item, seconds) {
+  const isFrame = seconds != null;
+  toast(isFrame ? `Enviando el fotograma de ${seconds} s a Faustus…` : `Enviando ${item.name} a Faustus…`);
+  const r = await api(`/api/media/${encodeURIComponent(item.name)}/faustus`, { method: 'POST', body: { at_seconds: seconds } });
   const el = document.createElement('div');
   el.className = 'toast ok';
   const link = document.createElement('a');
   link.href = r.url; link.target = '_blank'; link.rel = 'noopener'; link.textContent = 'Abrir el chat en Faustus';
-  el.append('Chat creado con el archivo adjunto. ', link);
+  el.append(isFrame ? 'Borrador con el fotograma adjunto. ' : 'Chat creado con el archivo adjunto. ', link);
   $('toasts').appendChild(el);
   setTimeout(() => el.remove(), 12000);
   window.open(r.url, '_blank', 'noopener');

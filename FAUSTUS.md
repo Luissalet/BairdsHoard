@@ -40,7 +40,9 @@ App id `baird`, service `bairds-hoard`, port 5232, MCP stdio bridge `mcp_server.
   fractions) to `snapshot_save` / `screen_look`.
 - Annotate a capture (arrows, boxes, text) in the UI; it is saved as a new file "(anotada)" and the original is never
   touched.
-- Send a capture or clip to Faustus (`send_to_faustus`, card button): a new chat opens with the file attached. Faustus
+- Send a file to a new Faustus draft (`send_to_faustus`, card button). Pass a video hit's `moments[].seconds` from
+  `media_search` as `at_seconds` or click **Enviar fotograma** to attach only that JPEG frame (up to 3840 pixels
+  on the long side) and include the source name and time. Omit the time to attach the entire file. Faustus
   is found from `BAIRD_FAUSTUS_URL`, the Hub's placement, or this PC (7000, 7001).
 - Read the text of screenshots (OCR through Kafka and the Hub, in the background) and search by text
   (`media_search`, `media_ocr`, `ocr_reindex`, search bar). Needs the Hub and Kafka running; otherwise it retries.

@@ -603,9 +603,15 @@ class Library:
     def image_for_model(self, path: Path, max_side: int = 1568, *, at_seconds: float = 0) -> dict[str, str]:
         """A JPEG of ``path`` no larger than ``max_side`` (what an assistant sees), base64."""
         import base64
+        data = self.frame_jpeg(path, max_side, at_seconds=at_seconds or None)
+        return {"data": base64.b64encode(data).decode("ascii"), "mime": "image/jpeg"}
+
+    def frame_jpeg(self, path: Path, max_side: int, *, at_seconds: float | None = None) -> bytes:
+        """Decode a still image or the video frame visible at the requested playback time."""
         ff = self._need_ffmpeg()
         seek = []
-        if at_seconds:
+        select = ""
+        if at_seconds is not None:
             if path.suffix.lower() not in VIDEO_EXT:
                 raise BairdError("invalid", "A timestamp requires a video.")
             info = self.describe(path)
@@ -613,13 +619,17 @@ class Library:
                 raise BairdError("invalid", "The timestamp is beyond the end of the video.")
             interval = info.get("interval_seconds")
             sample_time = (at_seconds // interval) * interval if interval else at_seconds
-            seek = ["-ss", str(sample_time)]
+            if sample_time:
+                # Keep the preceding keyframe and sample at the seek origin. Accurate
+                # seeking alone discards the frame still visible between two timestamps.
+                seek = ["-ss", str(sample_time), "-noaccurate_seek"]
+                select = "fps=1:start_time=0:round=up:eof_action=pass,"
         proc = self._run([ff, "-hide_banner", "-loglevel", "error", *seek, "-i", str(path), "-frames:v", "1", "-vf",
-                          f"scale='min({max_side},iw)':'min({max_side},ih)':force_original_aspect_ratio=decrease",
+                          f"{select}scale='min({max_side},iw)':'min({max_side},ih)':force_original_aspect_ratio=decrease",
                           "-q:v", "3", "-f", "image2", "-c:v", "mjpeg", "pipe:1"], timeout=20)
         if proc.returncode != 0 or not proc.stdout:
             raise BairdError("failed", "Could not prepare the picture.", proc.stderr.decode("utf-8", "replace")[-300:])
-        return {"data": base64.b64encode(proc.stdout).decode("ascii"), "mime": "image/jpeg"}
+        return proc.stdout
 
 
 class Recorder:

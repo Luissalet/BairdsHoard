@@ -4,6 +4,7 @@ sending to Faustus and the shortcut settings. The OCR, the Hub's notifications a
 from __future__ import annotations
 
 import base64
+import json
 import time
 
 import pytest
@@ -181,6 +182,34 @@ def test_send_to_faustus(env, fake_faustus, monkeypatch):
     via_tool = agent(env, "send_to_faustus", name=shot["name"]).json()
     assert via_tool["session_id"] == "sess-1"
     assert env.post("/api/media/nada.png/faustus", json={}).status_code == 404
+
+
+def test_send_video_moment_to_faustus(env, fake_faustus, monkeypatch):
+    monkeypatch.setenv("BAIRD_FAUSTUS_URL", fake_faustus.url)
+    clip = env.post("/api/clip", json={"seconds": 2}).json()
+    name = clip["name"]
+    route = f"/api/media/{name}/faustus"
+    shot = env.post("/api/snapshot", json={}).json()
+    assert env.post(f"/api/media/{shot['name']}/faustus", json={"at_seconds": 0}).status_code == 400
+    assert env.post(route, json={"at_seconds": -1}).status_code == 400
+    assert agent(env, "send_to_faustus", name=name, at_seconds=1000).status_code == 400
+    assert not fake_faustus.calls
+
+    before = env.get("/api/media").json()["items"]
+    for seconds in (0, 1.5):
+        args = {"message": "Revisa este instante", "at_seconds": seconds}
+        response = env.post(route, json=args) if not seconds else agent(env, "send_to_faustus", name=name, **args)
+        sent = response.json()
+        assert sent["file"].endswith(".jpg") and sent["at_seconds"] == seconds and sent["source"] == name
+        upload, draft = fake_faustus.calls[-2:]
+        expected = agent(env, "media_look", name=name, at_seconds=seconds, max_side=3840).json()["_image"]
+        assert b"image/jpeg" in upload[2] and base64.b64decode(expected["data"]) in upload[2]
+        assert b"video/mp4" not in upload[2]
+        text = json.loads(draft[2])["text"]
+        assert args["message"] in text and name in text and f"{seconds:g} s" in text
+    assert env.get("/api/media").json()["items"] == before
+    assert env.post(route).json()["file"] == name
+    assert b"video/mp4" in fake_faustus.calls[-2][2]
 
 
 def test_send_to_faustus_when_nothing_answers(env, monkeypatch):

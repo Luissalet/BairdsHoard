@@ -7,6 +7,8 @@ import base64
 import logging
 from contextlib import contextmanager
 from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field
@@ -27,7 +29,7 @@ AGENT_INSTRUCTIONS = """Baird's Hoard shows the selected capture source and keep
 Use source_list to find the current mode, local feature settings, and available display IDs. The person enables local features in Settings. source_select prepares a source and returns an undo_token when the choice changes. The person turns on a local screen in Baird. If a live call returns source_off, ask them to turn it on. The optional source object on capture, recording and copilot tools checks the expected mode and monitor without switching.
 screen_look returns the live picture as an image and saves it as a screenshot unless save=false. capture_status gives the input resolution and buffered seconds. For HDMI, state stuck means the person needs to unplug and reconnect the capture card.
 clip_save saves the last N seconds as an MP4 (instant, no re-encoding). record_start / record_pause / record_resume / record_stop control the recording. media_list lists the screenshots, clips and recordings (newest first) with their paths; media_look shows a saved screenshot or a frame of a video. media_light_copy makes a smaller copy of a video for chats with upload limits. media_copy puts a file on the Windows clipboard so the user can paste it; media_reveal shows it in Explorer. media_delete sends a file to the Recycle Bin (confirm=true).
-snapshot_save and screen_look accept a region (a rectangle in pixels of the input picture, or fractions 0..1) to save or look at only that part. media_search finds visible text in screenshots, recordings and saved reports and returns timestamped excerpts; media_ocr reads one now. send_to_faustus opens a Faustus chat with a file attached to its message box and returns the chat's url.
+snapshot_save and screen_look accept a region (a rectangle in pixels of the input picture, or fractions 0..1) to save or look at only that part. media_search finds visible text in screenshots, recordings and saved reports and returns timestamped excerpts; media_ocr reads one now. send_to_faustus opens a Faustus chat with a file attached to its message box and returns the chat's url. Pass a video hit's seconds as at_seconds to attach just that frame.
 watch_add makes a rule that watches a zone and alerts the person (through the Hub's notifications) when it changes, when a changing zone goes still (a long process ended) or when a text appears or disappears; watch_list / watch_events show rules and alerts. hotkeys_status reports the global shortcuts.
 enhance_set turns the GPU enhancement on and chooses the effects (denoise, upscale, sharpen, interpolate, hdr): the live view, clips and recordings then use the enhanced picture (screen_look and screenshots stay the original). enhance_status shows what it does now and what each effect costs per frame; enhance_benchmark measures that cost on a sample; media_enhance writes an enhanced copy of a saved video.
 Copilot mode guides the person live on that screen: copilot_show draws steps over the live picture (a red dot where to click, boxes, arrows, the text to type, the keys to press) with one short instruction each as a subtitle under it, and Baird moves from step to step by itself by watching the screen, so send the whole plan in one call and let it wait (wait_s); it answers when the plan is done or the person needs you, with the picture. Its message is you talking to the person in the conversation beside the picture, where they can write back (event say). Point at things by the text they show ("click": "Guardar") whenever they have one: no look needed and it follows scrolling. copilot_look is the cheap way to see the screen while guiding (nothing is saved), copilot_find says where a text is, copilot_wait waits for the person, copilot_stop ends the session. The person clicks and types during guidance.
@@ -175,8 +177,14 @@ class RenameArgs(NameArg):
     new_name: str = Field(..., min_length=1, max_length=200)
 
 
-class SendArgs(NameArg):
+class SendOptions(BaseModel):
     message: str = Field("", max_length=4000, description="Text to leave in the chat's message box next to the file.")
+    at_seconds: float | None = Field(None, strict=True, ge=0, allow_inf_nan=False,
+                                     description="Attach only the video frame at this time (0 for the first). Omit to attach the entire file.")
+
+
+class SendArgs(NameArg, SendOptions):
+    pass
 
 
 class WatchAddArgs(SourceBoundArgs):
@@ -388,7 +396,18 @@ def _look(svc: Services, a: LookArgs) -> dict[str, Any]:
 
 def send_to_faustus(svc: Services, a: SendArgs) -> dict[str, Any]:
     from . import faustus
-    return faustus.send_file(svc.library.path_of(a.name), a.message)
+    path = svc.library.path_of(a.name)
+    if a.at_seconds is None:
+        return faustus.send_file(path, a.message)
+    image = svc.library.frame_jpeg(path, max_side=3840, at_seconds=a.at_seconds)
+    seconds = str(a.at_seconds).removesuffix(".0")
+    source = f"{path.name} · {seconds} s"
+    message = "\n\n".join(filter(None, (a.message, source)))
+    with TemporaryDirectory() as folder:
+        frame = Path(folder) / f"Fotograma-{seconds}s.jpg"
+        frame.write_bytes(image)
+        result = faustus.send_file(frame, message, name=f"Baird: {seconds} s · {path.stem}")
+    return {**result, "source": path.name, "at_seconds": a.at_seconds}
 
 
 def _look_file(svc: Services, a: LookFileArgs) -> dict[str, Any]:
@@ -484,9 +503,9 @@ TOOLS: list[Tool] = [
          NameArg, ann(idempotent=True), lambda s, a: s.ocr.read_now(a.name), timeout_s=150),
     Tool("ocr_reindex", _d("Queue every screenshot whose text is missing or out of date for the background OCR; returns the counts."),
          Empty, ann(idempotent=True), lambda s, a: s.ocr.reindex()),
-    Tool("send_to_faustus", _d("Open a Faustus chat with a screenshot or clip attached to its message box.",
+    Tool("send_to_faustus", _d("Open a Faustus draft with a file, or just one video frame using at_seconds.",
                                "Returns the chat's url (`<faustus>/studio?s=<id>`); the person chooses the model and sends. "
-                               "Faustus is found through the Hub (it may run on a Spark). Videos over 200 MB need media_light_copy first.",
+                               "Use seconds from a media_search video hit for at_seconds. Only whole videos over 200 MB need media_light_copy first.",
                                "enviar a Faustus, mandar la captura al chat"),
          SendArgs, ann(), lambda s, a: send_to_faustus(s, a), timeout_s=300, capped=False),
     Tool("watch_list", _d("The screen-watch rules, how each is doing (last value, next look, errors) and the latest alerts.",

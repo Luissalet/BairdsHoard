@@ -67,6 +67,19 @@ def recording(tmp_path):
     return library.recorder, engine, payload, starts, ffprobe
 
 
+def test_video_look_keeps_the_visible_frame_between_samples_and_until_eof(recording):
+    rec, *_ = recording
+    path = rec.lib.folder / "screen.mp4"
+    subprocess.run([FFMPEG, "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=2:duration=2",
+                    "-c:v", "libx264", str(path)], creationflags=NO_WINDOW, check=True, timeout=15)
+    first = rec.lib.image_for_model(path)
+    assert rec.lib.image_for_model(path, at_seconds=0.49) == first
+    assert rec.lib.image_for_model(path, at_seconds=0.5) != first
+    assert rec.lib.image_for_model(path, at_seconds=1.99) == rec.lib.image_for_model(path, at_seconds=1.5)
+    with pytest.raises(BairdError, match="beyond the end"):
+        rec.lib.image_for_model(path, at_seconds=2)
+
+
 def test_pause_resume_keeps_two_tracks_and_skips_the_paused_gops(recording):
     rec, engine, payload, starts, ffprobe = recording
     engine.feed(payload[:starts[1]])
