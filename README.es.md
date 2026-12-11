@@ -81,7 +81,7 @@ El Hub arranca y para la app desde su ficha, y el manifiesto `faustus-plugin.jso
 | Captura | `capture_status`, `screen_look`, `snapshot_save`, `clip_save`, `record_start`, `record_pause`, `record_resume`, `record_stop` |
 | Biblioteca | `media_list`, `media_look`, `media_light_copy`, `media_copy`, `media_reveal`, `media_rename`, `media_delete`, `jobs_list` |
 | Texto | `media_search`, `media_ocr`, `ocr_reindex` |
-| Faustus | Con `send_to_faustus`, usa `at_seconds` para un fotograma o `moments` para una secuencia de hasta 64 instantes en segundos. Puedes tomar los tiempos de `media_search` y añadir la pregunta en `message`. Las imágenes idénticas se adjuntan una sola vez y conservan todas sus marcas de tiempo. |
+| Faustus | Con `send_to_faustus`, usa `at_seconds` para un fotograma o `moments` para una secuencia de hasta 60 instantes en segundos. Puedes tomar los tiempos de `media_search` y añadir la pregunta en `message`. Las imágenes idénticas se adjuntan una sola vez y conservan todas sus marcas de tiempo. |
 | Vigilancia | `watch_list`, `watch_add`, `watch_update`, `watch_remove`, `watch_check`, `watch_events`, `hotkeys_status` |
 | Copilot | `copilot_show`, `copilot_wait`, `copilot_look`, `copilot_find`, `copilot_status`, `copilot_stop` |
 | Ajustes | `settings_get`, `settings_set` |

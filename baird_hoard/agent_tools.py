@@ -184,8 +184,10 @@ VideoTime = Annotated[float, Field(strict=True, ge=0, allow_inf_nan=False)]
 class SendOptions(BaseModel):
     message: str = Field("", max_length=4000, description="Text to leave in the chat's message box next to the file.")
     at_seconds: VideoTime | None = Field(None, description="Attach one video frame at this time (0 for the first).")
-    moments: list[VideoTime] | None = Field(None, min_length=1, max_length=64,
-        description="Video times in seconds to review together in one draft, sorted by playback time. Use instead of at_seconds.")
+    # Faustus accepts at most 60 file uploads per minute from one client.
+    moments: list[VideoTime] | None = Field(
+        None, min_length=1, max_length=60,
+        description="Up to 60 video times in seconds to review together, sorted by playback time. Use instead of at_seconds.")
 
 
 class SendArgs(NameArg, SendOptions):

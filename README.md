@@ -93,7 +93,7 @@ The Hub starts and stops the app from its tile and the plugin manifest `faustus-
 | Capture | `capture_status`, `screen_look`, `snapshot_save`, `clip_save`, `record_start`, `record_pause`, `record_resume`, `record_stop` |
 | Library | `media_list`, `media_look`, `media_light_copy`, `media_copy`, `media_reveal`, `media_rename`, `media_delete`, `jobs_list` |
 | Text | `media_search`, `media_ocr`, `ocr_reindex` |
-| Faustus | `send_to_faustus` accepts either `at_seconds` for one frame or `moments` for up to 64 times in seconds. Use times from `media_search` and pass a question in `message`. Identical images are attached once with all their timestamps. |
+| Faustus | `send_to_faustus` accepts either `at_seconds` for one frame or `moments` for up to 60 times in seconds. Use times from `media_search` and pass a question in `message`. Identical images are attached once with all their timestamps. |
 | Watch | `watch_list`, `watch_add`, `watch_update`, `watch_remove`, `watch_check`, `watch_events`, `hotkeys_status` |
 | Copilot | `copilot_show`, `copilot_wait`, `copilot_look`, `copilot_find`, `copilot_status`, `copilot_stop` |
 | Settings | `settings_get`, `settings_set` |

@@ -69,7 +69,7 @@ function openReplay(item) {
       for (const point of points) {
         const t = Math.floor(Math.min(lastTime(), point) * 1000) / 1000;
         if (selected.has(t)) continue;
-        if (selected.size >= 64) throw new Error('El borrador admite hasta 64 imágenes.');
+        if (selected.size >= 60) throw new Error('Puedes marcar hasta 60 instantes por borrador.');
         note(`Leyendo ${stamp(t)}…`);
         const frame = await callTool('media_look', {name: item.name, at_seconds: t, max_side: 320});
         if (closed) return;

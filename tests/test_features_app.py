@@ -194,7 +194,7 @@ def test_send_video_moment_to_faustus(env, fake_faustus, monkeypatch):
     assert env.post(route, json={"at_seconds": -1}).status_code == 400
     assert agent(env, "send_to_faustus", name=name, at_seconds=1000).status_code == 400
     for data in ({"moments": []}, {"moments": [False]}, {"moments": [0, -1]}, {"moments": [0, 1000]},
-                 {"moments": [1], "at_seconds": 0}, {"moments": list(range(65))}):
+                 {"moments": [1], "at_seconds": 0}, {"moments": [0] * 61}):
         assert env.post(route, json=data).status_code == 400
     assert not fake_faustus.calls
 

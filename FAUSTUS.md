@@ -44,7 +44,7 @@ App id `baird`, service `bairds-hoard`, port 5232, MCP stdio bridge `mcp_server.
 - Send a file to a new Faustus draft (`send_to_faustus`, card button). Pass a video hit's `moments[].seconds` from
   `media_search` as `at_seconds` or click **Enviar fotograma** to attach only that JPEG frame (up to 3840 pixels
   on the long side) and include the source name and time. For a sequence, pass `moments` instead, e.g.
-  `{"name":"clip.mp4","moments":[0,1.5,4],"message":"What changed?"}`. The draft lists up to 64 times
+  `{"name":"clip.mp4","moments":[0,1.5,4],"message":"What changed?"}`. The draft lists up to 60 times
   in order, referencing identical JPEGs by the same attachment number. Omit both time options for the entire file. Faustus
   is found from `BAIRD_FAUSTUS_URL`, the Hub's placement, or this PC (7000, 7001).
 - Read the text of screenshots (OCR through Kafka and the Hub, in the background) and search by text

@@ -75,6 +75,9 @@ def find_faustus(candidates: Optional[list[str]] = None, client: Optional[httpx.
 
 
 def _check(resp: httpx.Response, what: str) -> Any:
+    if resp.status_code == 429:
+        raise BairdError("rate_limited", "Faustus ha recibido demasiadas solicitudes.",
+                         "Espera un minuto y vuelve a intentarlo.", status=429)
     if resp.status_code >= 400:
         detail = ""
         try:

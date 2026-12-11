@@ -1,6 +1,7 @@
 """The current directory decides which indexed media still exist."""
 
 import json
+import subprocess
 
 import pytest
 from fastapi.testclient import TestClient
@@ -42,6 +43,23 @@ def test_listing_prunes_missing_media_across_filters(library_client, through_age
 
     assert [item["name"] for item in response.raise_for_status().json()["items"]] == ["present.png"]
     assert json.loads(index.read_text(encoding="utf-8")) == expected
+
+
+@pytest.mark.parametrize("renamed, expected_status", [(True, 404), (False, 500)])
+def test_thumbnail_distinguishes_rename_during_decode_from_bad_media(library_client, monkeypatch, renamed, expected_status):
+    client, _, _ = library_client
+    library = client.app.state.services.library
+    monkeypatch.setattr(library, "ffmpeg", "ffmpeg")
+
+    def decode(args, **kwargs):
+        if renamed:
+            library.rename("present.mp4", "renamed.mp4")
+        return subprocess.CompletedProcess(args, 1, stderr=b"Cannot read input")
+
+    monkeypatch.setattr(library, "_run", decode)
+    response = client.get("/api/thumb/present.mp4")
+    assert response.status_code == expected_status
+    assert response.json()["code"] == ("not_found" if renamed else "failed")
 
 
 def test_listing_retries_pruning_after_an_index_write_failure(library_client, monkeypatch):

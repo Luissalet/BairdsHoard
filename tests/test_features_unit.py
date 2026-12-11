@@ -389,6 +389,31 @@ def test_replay_draft_orders_frames_and_reuses_identical_pictures(tmp_path, fake
         "text": "¿Qué cambió?\n\nVídeo #2.mp4\n0 s → imagen 1\n2.5 s → imagen 2\n4 s → imagen 1"}
 
 
+def test_replay_respects_the_upload_window_before_creating_a_chat(tmp_path, fake_faustus, monkeypatch):
+    from types import SimpleNamespace
+    from pydantic import ValidationError
+    from baird_hoard import faustus
+    from baird_hoard.agent_tools import SendArgs, send_to_faustus
+
+    monkeypatch.setattr(faustus, "faustus_candidates", lambda: [fake_faustus.url])
+    lib = SimpleNamespace(path_of=lambda name: tmp_path / name,
+                          frame_jpeg=lambda path, max_side, at_seconds: str(at_seconds).encode())
+    with pytest.raises(ValidationError):
+        SendArgs(name="clip.mp4", moments=list(range(61)))
+    assert not fake_faustus.calls
+    fake_faustus.uploads = [{"id": str(i)} for i in range(60)]
+    args = SendArgs(name="clip.mp4", moments=list(range(60)))
+    result = send_to_faustus(SimpleNamespace(library=lib), args)
+    assert len(result["file_ids"]) == fake_faustus.calls[-2][2].count(b"image/jpeg") == 60
+
+
+def test_upload_rate_limit_provides_a_retry_hint():
+    from baird_hoard import faustus
+    with pytest.raises(BairdError) as error:
+        faustus._check(httpx.Response(429), "the files")
+    assert error.value.status == 429 and "minuto" in error.value.hint
+
+
 def test_partial_upload_does_not_publish_a_misleading_draft(tmp_path, fake_faustus):
     from baird_hoard import faustus
     one, two = tmp_path / "one.jpg", tmp_path / "two.jpg"
