@@ -46,7 +46,20 @@ def _bar(pixels, *, maximized, empty=True):
 
     h, w = pixels.shape[:2]
     gray = cv2.cvtColor(pixels[:h // 6] if maximized else pixels, cv2.COLOR_BGR2GRAY)
-    edges = cv2.Canny(gray, 40, 120)
+    # A two-pixel curved outline can split into four disconnected strokes after JPEG encoding.
+    # Only smooth the contour detector input. Check field contents on the original pixels.
+    for smooth in (False, True):
+        edges = cv2.Canny(cv2.GaussianBlur(gray, (3, 3), 0) if smooth else gray, 40, 120)
+        choices = _rings(edges, gray, h, w, maximized, empty)
+        if choices:
+            if all(abs(a[1] - choices[0][1]) < 6 for a in choices):
+                return max(choices, key=lambda a: a[2])
+            return None
+
+
+def _rings(edges, gray, h, w, maximized, empty):
+    import cv2
+
     choices = []
     for c in cv2.findContours(edges, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)[0]:
         x, y, width, height = cv2.boundingRect(c)
@@ -60,8 +73,7 @@ def _bar(pixels, *, maximized, empty=True):
         body = gray[y + height // 5:y + height * 4 // 5, x + height:x + width - 3 * height]
         if not empty or (body.size and body.std() < 7 and abs(body.astype("float32") - body.mean()).max() < 65):
             choices.append((x, y, width, height))
-    if choices and all(abs(a[1] - choices[0][1]) < 6 for a in choices):
-        return max(choices, key=lambda a: a[2])
+    return choices
 
 
 def _new_tab(lines):

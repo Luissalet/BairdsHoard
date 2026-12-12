@@ -86,6 +86,24 @@ def test_short_draft_is_not_empty_and_tab_title_must_match(device):
     assert not browser._new_tab(["How to open a new tab in Chrome"])
 
 
+def test_thin_rounded_focus_ring_after_jpeg_compression():
+    image = pytest.importorskip("PIL.Image")
+    draw = pytest.importorskip("PIL.ImageDraw")
+    frame = image.new("RGB", (1920, 1080), "black")
+    pen = draw.Draw(frame)
+    pen.rectangle((96, 0, 1824, 1080), fill="white")
+    pen.rectangle((96, 43, 1824, 96), fill="#faf6ff")
+    pen.rounded_rectangle((271, 51, 1569, 91), radius=20, width=2, outline="#554567")
+
+    def decode():
+        jpg = cv2.imencode(".jpg", np.array(frame)[:, :, ::-1], [cv2.IMWRITE_JPEG_QUALITY, 92])[1]
+        return cv2.imdecode(jpg, cv2.IMREAD_COLOR)
+
+    assert browser._bar(decode(), maximized=True)
+    pen.text((330, 63), "x", fill="black")
+    assert not browser._bar(decode(), maximized=True)
+
+
 def test_lost_focus_never_submits_even_if_text_still_matches(device, monkeypatch):
     monkeypatch.setattr(browser._Search, "read", lambda self, img, scale=2: ["New Tab"] if scale == 2 else [WORDS])
     monkeypatch.setattr(browser._Search, "wait", lambda self, check, seconds: check(self.capture()))
