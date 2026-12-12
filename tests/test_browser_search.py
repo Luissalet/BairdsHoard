@@ -84,6 +84,9 @@ def test_short_draft_is_not_empty_and_tab_title_must_match(device):
     cv2.putText(frame, "x", (185, 60), cv2.FONT_HERSHEY_SIMPLEX, .5, (0, 0, 0))
     assert not browser._bar(frame, maximized=True)
     assert not browser._new_tab(["How to open a new tab in Chrome"])
+    assert browser._new_tab(["NewTab"])
+    assert browser._new_tab(["NuevaPestaña"])
+    assert not browser._new_tab(["NewTable"])
 
 
 def test_thin_rounded_focus_ring_after_jpeg_compression():

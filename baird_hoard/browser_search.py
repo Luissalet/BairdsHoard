@@ -77,7 +77,8 @@ def _rings(edges, gray, h, w, maximized, empty):
 
 
 def _new_tab(lines):
-    return any(re.fullmatch(r"(new tab|nueva pestaña|pestaña nueva)(?: [x×])?", s, re.I) for s in lines)
+    # Window OCR can join adjacent title words when the tab strip is compressed.
+    return any(re.fullmatch(r"(new ?tab|nueva ?pestaña|pestaña ?nueva)(?: [x×])?", s, re.I) for s in lines)
 
 
 def _caret(field):
@@ -175,19 +176,21 @@ class _Search:
                 return value
         return None
 
+    def tab_title(self, pixels, bar):
+        x, y, width, height = bar
+        titles = pixels[max(0, y - int(1.35 * height)):y, max(0, x - 5 * height):x + width]
+        return _new_tab(self.read(titles))
+
     def tab(self, pixels, maximized=True):
         bar = _bar(pixels, maximized=maximized)
-        if bar:
-            x, y, width, height = bar
-            titles = pixels[max(0, y - int(1.35 * height)):y, max(0, x - 5 * height):x + width]
-            if _new_tab(self.read(titles)):
-                return bar
+        if bar and self.tab_title(pixels, bar):
+            return bar
 
     def draft(self, pixels):
         x, y, w, h = self.bounds
         if pixels.shape != self.dimensions:
             return False
-        if not _new_tab(self.read(pixels[:y, :x + w])):
+        if not self.tab_title(pixels, self.bounds):
             return False
         # A suggestion row below the address field is never evidence of what was typed.
         field = pixels[y + 3:y + h - 3, x + int(h * 1.15):x + w - 3 * h]
@@ -211,7 +214,7 @@ class _Search:
 
     def page(self, pixels):
         x, y, w, h = self.bounds
-        if pixels.shape != self.dimensions or _new_tab(self.read(pixels[:y, :x + w])):
+        if pixels.shape != self.dimensions or self.tab_title(pixels, self.bounds):
             return False
         header = pixels[y + 2 * h:y + 7 * h, :x + w]
         return any(self.args.query.casefold() == line.casefold() for line in self.read(header))
