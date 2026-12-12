@@ -91,6 +91,21 @@
       <button id="send-keys" class="btn" type="button" disabled>Enviar atajo</button>
     </div>
     <p id="result" role="status"></p>
+    <section aria-labelledby="search-title">
+      <h2 id="search-title">Buscar en el equipo HDMI</h2>
+      <p>Con el copiloto activo, deja Chrome en primer plano en Windows. Baird maximiza la ventana y abre una pestaña nueva. Comprueba el texto en pantalla antes de pulsar Intro.</p>
+      <label for="browser-query">Palabras de búsqueda</label>
+      <input id="browser-query" maxlength="80" autocomplete="off" spellcheck="false">
+      <label for="browser-slot">Posición de Chrome en la barra de tareas (opcional)</label>
+      <input id="browser-slot" type="number" min="1" max="9" placeholder="Vacío para usar la ventana activa">
+      <p>Indica una posición del 1 al 9 solo si la conoces. Windows abrirá una ventana nueva.</p>
+      <div class="controls">
+        <button id="browser-draft" class="btn" type="button" disabled>Dejar escrito</button>
+        <button id="browser-search" class="btn primary" type="button" disabled>Escribir y buscar</button>
+      </div>
+      <p id="search-status" role="status"></p>
+      <img id="search-preview" alt="Última comprobación de la pantalla HDMI" hidden style="max-width:100%">
+    </section>
   </main>
   <script type="module" src="/keyboard.js"></script>
 </body>

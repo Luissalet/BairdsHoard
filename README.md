@@ -50,6 +50,10 @@ while capture is requested.
 
 ### Low-latency screen checks
 
+To search in Chrome on Windows during active HDMI guidance, verify browser focus. Under **Ratón y teclado Bluetooth → Buscar en el equipo HDMI**, choose **Dejar escrito** for a draft or **Escribir y buscar** to submit. Each action opens a new tab. Optionally enter the known pinned browser position (1–9) to launch a separate window. Never guess its position.
+
+The MCP tool `copilot_browser_search` and local `POST /api/keyboard/search` accept `{"query":"capital de italia","submit":true}`. Submission defaults to off. Baird requests a maximized window, checks the empty address bar and English or Spanish new tab title, then requires an exact OCR match before pressing Enter. Use up to 80 letters, digits and spaces. Browser layouts, focus and OCR can vary. Inspect the screen before retrying any interrupted action. The response includes the state, cumulative milliseconds and the last picture when available.
+
 Keep the MCP session open. Use `copilot_look` or `screen_look(save=false)` to see the screen without saving files. With `text=true`, Copilot uses the same original picture to read labels. It reuses OCR only when every pixel, dimensions, language and scale match. Stopping guidance or losing the source clears that reading.
 
 For repeated `copilot_look` requests pass the last `look` as `if_changed_since`. If the view, size and JPEG match exactly, the response includes `same_image=true` and a new look ID without resending the image. An expired ID or a different JPEG returns the full picture. The HTTP equivalent is `GET /copilot/look.jpg?if_changed_since=ID`, returning 204 with the new `X-Copilot-Look` on a match. Video compression can introduce small differences even on a static screen.

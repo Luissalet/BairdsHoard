@@ -4,10 +4,10 @@ import logging
 import os
 import re
 import sys
-from contextlib import ExitStack, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from itertools import count
 from pathlib import Path
-from threading import Lock, Thread
+from threading import Lock, Thread, get_ident
 from time import monotonic, sleep, time_ns
 
 from .errors import BairdError
@@ -27,6 +27,7 @@ QUIET_S = 10.0  # After a restart nobody opens a port: a board that is starting 
 NOTE = "baird-restart.txt"  # A board restarts when the content of this file on its drive changes.
 log = logging.getLogger("baird.input")
 _lock = Lock()
+_sequence_owner = None
 _ids = count(1)
 _seen = {}
 _blocked = {}  # Port name -> (thread still waiting for the driver, since when).
@@ -423,6 +424,21 @@ def _note(states):
         _seen[role] = state
 
 
+@contextmanager
+def input_sequence():
+    """Reserve input across visual checks, leaving status and device switches available."""
+    global _sequence_owner
+    with _lock:
+        if _sequence_owner is not None:
+            raise BairdError("busy", "Ya hay una acción de control en curso.")
+        _sequence_owner = get_ident()
+    try:
+        yield
+    finally:
+        with _lock:
+            _sequence_owner = None
+
+
 def _request(protocol, packet, dispatch_guard=nullcontext):
     try:
         import serial
@@ -441,6 +457,8 @@ def _request(protocol, packet, dispatch_guard=nullcontext):
             return {role: {**state, "busy": True} for role, state in _seen.items()}
         raise BairdError("busy", "Baird está usando las placas USB.")
     try:
+        if packet and packet["op"] in ("text", "keys", "move", "click") and _sequence_owner not in (None, get_ident()):
+            raise BairdError("busy", "Hay una acción de control en curso.")
         deadline = monotonic() + LINK_WAIT_S
         rescan = packet is None  # A read asks a silent board once more. A write waits for it until the deadline.
         while True:

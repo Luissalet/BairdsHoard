@@ -46,6 +46,10 @@ Si el driver de la capturadora deja de responder (puede pasar cuando el otro ord
 
 ### Consultar la pantalla con poca latencia
 
+Para buscar en Chrome con Windows en el otro equipo, activa el copiloto con HDMI y comprueba que Chrome está en primer plano. En **Ratón y teclado Bluetooth → Buscar en el equipo HDMI**, elige **Dejar escrito** o **Escribir y buscar**. Cada acción abre una pestaña nueva. Si conoces la posición de Chrome en la barra de tareas puedes indicar el número del 1 al 9 para abrir otra ventana. No adivines la posición.
+
+La herramienta MCP `copilot_browser_search` y la ruta local `POST /api/keyboard/search` aceptan `{"query":"capital de italia","submit":true}`. Sin `submit` queda un borrador. Baird intenta maximizar la ventana y comprueba la barra vacía y el título de la pestaña en inglés o español. Solo pulsa Intro si el OCR de la barra coincide con la consulta completa. Usa hasta 80 caracteres de letras y números separados por espacios. El diseño del navegador, el foco y el OCR pueden cambiar. Si una comprobación falla, revisa la pantalla antes de repetir. La respuesta incluye el estado, los tiempos acumulados en milisegundos y la última imagen cuando sigue disponible.
+
 Conserva una sesión MCP abierta. Para ver la pantalla sin guardar archivos usa `copilot_look` o `screen_look(save=false)`. Con `text=true`, el copiloto aprovecha la misma imagen original para leer las etiquetas por OCR. Solo reutiliza una lectura si coinciden los píxeles completos, el tamaño, el idioma y la escala. Al parar la guía o perder la fuente se borra esa lectura.
 
 Al repetir `copilot_look`, pasa el último `look` como `if_changed_since`. Si coinciden exactamente el encuadre, el tamaño y el JPEG, recibes `same_image=true` y un nuevo identificador sin repetir la imagen. Si falta la referencia o cambia el JPEG, recibes la imagen completa. En `GET /copilot/look.jpg?if_changed_since=ID` la respuesta equivalente es HTTP 204 con el nuevo `X-Copilot-Look`. La compresión de vídeo puede generar diferencias pequeñas incluso en una pantalla quieta.

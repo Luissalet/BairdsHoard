@@ -17,8 +17,15 @@ const mouseX = document.querySelector("#mouse-x");
 const mouseY = document.querySelector("#mouse-y");
 const move = document.querySelector("#move");
 const click = document.querySelector("#click");
+const query = document.querySelector("#browser-query");
+const slot = document.querySelector("#browser-slot");
+const draft = document.querySelector("#browser-draft");
+const search = document.querySelector("#browser-search");
+const feedback = document.querySelector("#search-status");
+const preview = document.querySelector("#search-preview");
 
 function update() {
+  draft.disabled = search.disabled = !paired || !query.value.trim() || !slot.validity.valid || refresh.disabled;
   send.disabled = !paired || !text.value || refresh.disabled;
   sendKeys.disabled = !paired || !keys.value.trim() || refresh.disabled;
   const validPoint = [mouseX, mouseY].every(input => Number.isFinite(input.valueAsNumber) && input.validity.valid);
@@ -60,6 +67,46 @@ const check = mountInputControls(document.querySelector("#input-switches"), {
     update();
   }
 });
+
+query.oninput = slot.oninput = update;
+draft.onclick = () => searchBrowser(false);
+search.onclick = () => searchBrowser(true);
+async function searchBrowser(submit) {
+  const words = query.value.trim().replace(/ +/g, " ");
+  if (!/^[a-zA-Z0-9áéíóúüñÁÉÍÓÚÜÑ ]+$/.test(words)) {
+    feedback.textContent = "Escribe solo palabras o números separados por espacios.";
+    return;
+  }
+  refresh.disabled = query.readOnly = slot.readOnly = true;
+  preview.hidden = true;
+  preview.removeAttribute("src");
+  update();
+  feedback.textContent = "Abriendo la pestaña y comprobando la pantalla…";
+  try {
+    const reply = await post("/api/keyboard/search", {
+      query: words, submit, taskbar_slot: slot.value ? slot.valueAsNumber : null
+    });
+    const states = {
+      window_unverified: "No se reconoció la ventana nueva. Comprueba la barra de tareas.",
+      tab_unverified: "No se reconoció la barra vacía de una pestaña nueva. No se ha escrito nada.",
+      draft_unverified: "No se pudo confirmar el texto. Comprueba la barra. No se ha pulsado Intro.",
+      draft_ready: "Texto verificado. Se ha dejado escrito sin pulsar Intro.",
+      page_unverified: "Se pulsó Intro. Comprueba si la página ha terminado de cargar antes de repetir.",
+      page_visible: "La consulta aparece en la página."
+    };
+    const message = reply.interrupted ? "Acción interrumpida. Comprueba la pantalla antes de continuar." : states[reply.state];
+    feedback.textContent = message + " · " + Math.max(...Object.values(reply.timings_ms), 0) + " ms";
+    if (reply._image) {
+      preview.src = "data:image/jpeg;base64," + reply._image.data;
+      preview.hidden = false;
+    }
+  } catch (error) {
+    feedback.textContent = error.message + " Comprueba la pantalla antes de repetir.";
+  } finally {
+    refresh.disabled = query.readOnly = slot.readOnly = false;
+    update();
+  }
+}
 
 send.onclick = async () => {
   refresh.disabled = true;

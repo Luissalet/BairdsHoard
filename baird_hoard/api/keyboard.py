@@ -4,9 +4,11 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StrictBool
 
+from ..browser_search import BrowserSearchArgs, browser_search
 from ..errors import BairdError
 from ..keyboard import input_status, keyboard_keys, keyboard_request, restart_input, restart_inputs, set_input_enabled
 from .ui import _same_origin_settings_client
+from .deps import services
 
 router = APIRouter()
 
@@ -64,3 +66,10 @@ def send_keyboard_keys(request: Request, body: KeyboardKeys):
     if not _same_origin_settings_client(request):
         raise BairdError("invalid", "Abre el teclado en el PC de Baird.", status=403)
     return keyboard_keys(body.keys, body.times)
+
+
+@router.post("/api/keyboard/search")
+def search_in_browser(request: Request, body: BrowserSearchArgs):
+    if not _same_origin_settings_client(request):
+        raise BairdError("invalid", "Abre el teclado en el PC de Baird.", status=403)
+    return JSONResponse(browser_search(services(request), body), headers={"Cache-Control": "no-store"})

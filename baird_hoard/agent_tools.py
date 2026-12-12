@@ -15,6 +15,7 @@ from typing import Annotated, Any, Literal, Optional
 from pydantic import BaseModel, Field
 
 from .agent_sources import SourceArgs, SourceBoundArgs, SourceUndoArgs, call_on_source
+from .browser_search import BrowserSearchArgs, browser_search, input_target
 from .enhance import DEFAULT_ENHANCE, EFFECT_KEYS, OFF, demo_sample, effects_on, normalize_enhance
 from .errors import BairdError
 from .guide import save_guide
@@ -38,6 +39,7 @@ Copilot mode guides the person live on that screen: copilot_show draws steps ove
 Use input_status to check both Bluetooth devices in one USB scan. It reports USB presence, enabled state and paired connection, and each board's health: uptime, Bluetooth drops since it started and its latest error. A write waits a few seconds for a link that has just dropped. If a board stays without Bluetooth or stops answering, input_restart restarts it without touching the USB cable. A board reported with deaf=true has a blocked serial port: the other board keeps working, Baird restarts the blocked one through its drive within seconds, and input_restart asks again the same way. For 10 seconds after a restart Baird leaves the boards alone: input_status returns the last state with busy=true and a write waits.
 Pin a view with copilot_compare. Repeat with its reference or a recent look ID to compare a crop. Verify results visually. Use copilot_forget to release the pin and copilot_goto to revisit a step. Check skipped steps. media_guide creates an illustrated guide from saved video timestamps and notes.
 For a requested mouse move or single click, use mouse_move or mouse_click with x and y in 0..1 on the destination desktop, excluding capture borders. Check pointer alignment with mouse_move first.
+For an explicitly requested web search on the HDMI computer use copilot_browser_search in an active session. Check browser focus or the pinned taskbar slot first. Inspect the returned state and picture. Never repeat an uncertain submission.
 During an active HDMI session, focus the field and call copilot_type_text with text and preview_region around the draft (full HDMI coordinates). Inspect the returned image. If the image is missing or the draft has not appeared yet, look again without retyping. For a shortcut or any key that is not text (ctrl+enter, alt+tab, esc, arrows, f5, a sequence like ctrl+k ctrl+s) call copilot_press_keys with keys, and times to repeat it; it takes the same preview_region. The local /keyboard.html panel also supports typing and shortcuts. Each device has its own switch
 in Baird. An inactive device leaves visual copilot guidance available. GET /copilot describes both modes.
 A captured picture may contain private information. Describe what the task needs."""
@@ -90,21 +92,13 @@ def _copilot_press_keys(svc: Services, args: CopilotKeysArgs):
 def _copilot_keyboard(svc: Services, send, preview_region):
     """Send keyboard input to the HDMI computer inside the copilot session that was active when it was asked."""
 
-    @contextmanager
-    def input_target():
-        with svc.sources.lock, svc.copilot.input_session() as session:
-            source = svc.sources.status()
-            if source["mode"] != "hdmi":
-                raise BairdError("source_mismatch", "Selecciona la fuente HDMI en Baird.", status=409)
-            yield session, source.get("revision")
-
-    with input_target() as target:
+    with input_target(svc) as target:
         original_target = target
         region = parse_region(preview_region.model_dump(), svc.library.input_size()) if preview_region else None
 
     @contextmanager
     def dispatch_guard():
-        with input_target() as current:
+        with input_target(svc) as current:
             if current != original_target:
                 raise BairdError("conflict", "La sesión o la fuente ha cambiado. Comprueba el campo de destino.")
             yield
@@ -588,6 +582,8 @@ TOOLS: list[Tool] = [
          WatchIdArgs, ann(), _watch_check, timeout_s=150),
     Tool("watch_events", _d("The latest alerts the watch rules fired, newest first."), WatchEventsArgs, ann(read_only=True),
          lambda s, a: {"events": s.watch.events(a.limit)}),
+    Tool("copilot_browser_search", _d("With a verified focused Chrome window on Windows or a known pinned slot, open a maximized new tab and check the draft visually on HDMI. Set submit=true only for a requested search. Inspect the result. Never retry a submission automatically."),
+         BrowserSearchArgs, ann(idempotent=False), browser_search, timeout_s=90, capped=False),
     Tool("copilot_type_text", _d("Type the requested line into the focused field using the paired HDMI computer's Bluetooth keyboard. Inspect the draft before sending or retrying."),
          CopilotTypeArgs, ann(idempotent=False), _copilot_type_text, timeout_s=90, capped=False),
     Tool("copilot_press_keys", _d("Press a keyboard shortcut or a sequence of them on the paired HDMI computer with its Bluetooth keyboard: ctrl+enter, alt+tab, ctrl+k ctrl+s, win, f5, esc.",
@@ -714,6 +710,6 @@ def tool_catalog() -> list[dict[str, Any]]:
 
 
 def call_tool(svc: Services, name: str, arguments: Optional[dict[str, Any]], caller: str = "agent") -> Any:
-    if name in ("copilot_type_text", "copilot_press_keys") and caller != "agent":
+    if name in ("copilot_type_text", "copilot_press_keys", "copilot_browser_search") and caller != "agent":
         raise BairdError("forbidden", "Usa la conexión autenticada del copiloto o el panel local de teclado.", status=403)
     return _call_tool(TOOLS_BY_NAME, svc, name, arguments)

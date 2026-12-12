@@ -58,6 +58,11 @@ App id `baird`, service `bairds-hoard`, port 5232, MCP stdio bridge `mcp_server.
   `{"name":"clip.mp4","moments":[0,1.5,4],"message":"What changed?"}`. The draft lists up to 60 times
   in order, referencing identical JPEGs by the same attachment number. Omit both time options for the entire file. Faustus
   is found from `BAIRD_FAUSTUS_URL`, the Hub's placement, or this PC (7000, 7001).
+- In an active HDMI session, use `copilot_browser_search` for searches explicitly requested on the remote PC.
+  Verify Chrome is focused on Windows or specify the known pinned `taskbar_slot` (1–9) for a new window.
+  Pass `query` as plain words. Default mode leaves a draft. Set `submit=true` to press Enter after the
+  address bar passes OCR. Check `state`, `typed`, `submitted`, `timings_ms` and the picture. A null acknowledgement
+  is uncertain. Never retype or submit on a timeout without checking. `page_visible` confirms visible query text.
 - Read the text of screenshots (OCR through Kafka and the Hub, in the background) and search by text
   (`media_search`, `media_ocr`, `ocr_reindex`, search bar). Needs the Hub and Kafka running; otherwise it retries.
 - Watch the screen and alert (`watch_*`, "Vigilar" button): rules "something changes in a zone" (threshold %, or

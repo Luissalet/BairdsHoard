@@ -1,0 +1,139 @@
+from threading import Thread
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import cv2
+import numpy as np
+import pytest
+from pydantic import ValidationError
+
+from baird_hoard import agent_tools, browser_search as browser, keyboard
+from baird_hoard.errors import BairdError
+from .test_copilot_typing import service
+from .test_copilot_unit import rig
+
+TOOL = "copilot_browser_search"
+WORDS = "capital de italia"
+
+
+@pytest.fixture
+def device(service, monkeypatch):
+    calls = []
+
+    def write(value, *, dispatch_guard):
+        with dispatch_guard():
+            calls.append(value)
+
+    monkeypatch.setattr(keyboard, "keyboard_keys", write)
+    monkeypatch.setattr(keyboard, "keyboard_request", write)
+    service.engine = SimpleNamespace(require_picture=lambda: None)
+    service.mouse_routines = SimpleNamespace(status=lambda: {"run": {"state": "idle"}})
+    frame = np.full((720, 1280, 3), 235, np.uint8)
+    cv2.rectangle(frame, (145, 39), (1100, 69), (10, 10, 10), 2)
+    jpeg = cv2.imencode(".jpg", frame)[1].tobytes()
+    service.library = SimpleNamespace(grab_jpeg=lambda *, max_side, fresh: (jpeg, 1280, 720))
+    service.calls = calls
+    service.frame = frame
+    return service
+
+
+def invoke(svc, **opts):
+    return agent_tools.call_tool(svc, TOOL, {"query": WORDS, **opts})
+
+
+@pytest.mark.parametrize("slot,submit", [(None, False), (2, True)])
+def test_verified_draft_and_submission(device, monkeypatch, slot, submit):
+    values = ([["New Tab"]] if slot else []) + [
+        ["Nueva pestaña"], ["Nueva pestaña"], ["capital de"], ["Nueva pestaña"], [WORDS],
+        ["resultados"], [WORDS],
+    ]
+    monkeypatch.setattr(browser._Search, "read", lambda *args: values.pop(0))
+    out = invoke(device, taskbar_slot=slot, submit=submit)
+    assert out["state"] == ("page_visible" if submit else "draft_ready"), out.get("interrupted")
+    assert out["typed"] and out["submitted"] is submit
+    assert out["_image"]["mime"] == "image/jpeg"
+    assert device.calls == (["win+shift+2", "win+up"] if slot else ["win+up ctrl+t"]) + [WORDS] + (["enter"] if submit else [])
+
+
+def test_wrong_or_missing_draft_does_not_send_enter(device, monkeypatch):
+    monkeypatch.setattr(browser._Search, "read", lambda self, img, scale=2: ["New Tab"] if scale == 2 else [WORDS + "x"])
+    monkeypatch.setattr(browser._Search, "wait", lambda self, check, seconds: check(self.capture()))
+    out = invoke(device, submit=True)
+    assert out["state"] == "draft_unverified" and out["submitted"] is False
+    assert device.calls == ["win+up ctrl+t", WORDS]
+
+
+def test_unrecognized_tab_stops_before_typing(device, monkeypatch):
+    monkeypatch.setattr(browser._Search, "read", lambda *args: ["unrelated"])
+    monkeypatch.setattr(browser._Search, "wait", lambda self, check, seconds: check(self.capture()))
+    out = invoke(device, submit=True)
+    assert out["state"] == "tab_unverified"
+    assert device.calls == ["win+up ctrl+t"]
+
+
+def test_rejects_nonempty_or_absent_focus_ring(device):
+    frame = device.frame
+    assert browser._bar(frame, maximized=True)
+    cv2.putText(frame, "text", (220, 60), cv2.FONT_HERSHEY_SIMPLEX, .5, (0, 0, 0))
+    assert not browser._bar(frame, maximized=True)
+    assert not browser._bar(frame * 0, maximized=True)
+
+
+@pytest.mark.parametrize("bad", [{"query": "a\nb"}, {"query": "https://example.org"}, {"query": "a+b"},
+                                 {"submit": "yes"}, {"taskbar_slot": 0}, {"taskbar_slot": True}, {"extra": True}])
+def test_plain_words_and_explicit_boolean_only(device, bad):
+    with pytest.raises(ValidationError):
+        invoke(device, **bad)
+    assert not device.calls
+
+
+@pytest.mark.parametrize("case", ["web", "monitor", "stopped", "busy", "offline"])
+def test_no_input_without_active_verified_target(device, case):
+    if case == "monitor":
+        device.sources.status = lambda: {"mode": "monitor"}
+    elif case == "stopped":
+        device.copilot.stop()
+    elif case == "busy":
+        device.mouse_routines.status = lambda: {"run": {"state": "running"}}
+    elif case == "offline":
+        device.engine.require_picture = Mock(side_effect=BairdError("no_signal", "no signal"))
+    with pytest.raises(BairdError):
+        agent_tools.call_tool(device, TOOL, {"query": WORDS}, caller="ui" if case == "web" else "agent")
+    assert not device.calls
+
+
+def test_changed_session_while_reading_does_not_send_enter(device, monkeypatch):
+    def read(self, area, scale=2):
+        if scale == 3:
+            device.copilot.stop()
+            return [WORDS]
+        return ["New Tab"]
+
+    monkeypatch.setattr(browser._Search, "read", read)
+    out = invoke(device, submit=True)
+    assert out["interrupted"] == "conflict" and "_image" not in out
+    assert device.calls == ["win+up ctrl+t", WORDS]
+
+
+def test_result_failure_does_not_lose_ack_or_repeat_input(device, monkeypatch):
+    monkeypatch.setattr(browser._Search, "read", lambda self, img, scale=2: ["New Tab"] if scale == 2 else [WORDS])
+    monkeypatch.setattr(browser._Search, "page", Mock(side_effect=BairdError("no_signal", "offline")))
+    out = invoke(device, submit=True)
+    assert out["submitted"] is True and out["interrupted"] == "no_signal"
+    assert device.calls.count("enter") == 1
+
+
+def test_other_thread_cannot_interleave_keys():
+    refused = []
+
+    def send():
+        try:
+            keyboard.keyboard_keys("enter")
+        except BairdError as exc:
+            refused.append(exc.code)
+
+    with keyboard.input_sequence():
+        worker = Thread(target=send)
+        worker.start()
+        worker.join(timeout=3)
+    assert refused == ["busy"]
