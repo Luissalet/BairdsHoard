@@ -89,7 +89,7 @@ def test_short_draft_is_not_empty_and_tab_title_must_match(device):
 def test_lost_focus_never_submits_even_if_text_still_matches(device, monkeypatch):
     monkeypatch.setattr(browser._Search, "read", lambda self, img, scale=2: ["New Tab"] if scale == 2 else [WORDS])
     monkeypatch.setattr(browser._Search, "wait", lambda self, check, seconds: check(self.capture()))
-    focused = device.library.grab_jpeg()
+    focused = device.library.grab_jpeg(max_side=4096, fresh=True)
     blank = cv2.imencode(".jpg", np.full_like(device.frame, 235))[1].tobytes()
     device.library.grab_jpeg = Mock(side_effect=[focused, (blank, 1280, 720)])
     out = invoke(device, submit=True)
