@@ -40,7 +40,7 @@ def input_target(svc):
         yield session, source.get("revision")
 
 
-def _bar(pixels, *, maximized):
+def _bar(pixels, *, maximized, empty=True):
     """The long focus ring of an empty address bar. Reject a filled bar and ambiguous matches."""
     import cv2
 
@@ -56,16 +56,44 @@ def _bar(pixels, *, maximized):
             continue
         if cv2.contourArea(c) < width * height * .8:
             continue
-        # Ignore the search icon, insertion caret and the buttons at the far end.
-        body = gray[y + height // 5:y + height * 4 // 5, x + int(height * 1.55):x + width - 3 * height]
-        if body.size and body.std() < 7 and abs(body.astype("float32") - body.mean()).max() < 65:
+        # Inspect the start of the field too. When the caret is visible, wait for its next blink.
+        body = gray[y + height // 5:y + height * 4 // 5, x + height:x + width - 3 * height]
+        if not empty or (body.size and body.std() < 7 and abs(body.astype("float32") - body.mean()).max() < 65):
             choices.append((x, y, width, height))
     if choices and all(abs(a[1] - choices[0][1]) < 6 for a in choices):
         return max(choices, key=lambda a: a[2])
 
 
 def _new_tab(lines):
-    return any(re.search(r"\b(new tab|nueva pestaña|pestaña nueva)\b", s, re.I) for s in lines)
+    return any(re.fullmatch(r"(new tab|nueva pestaña|pestaña nueva)(?: [x×])?", s, re.I) for s in lines)
+
+
+def _caret(field):
+    """Chrome drops the focus ring when it shows suggestions. Look for an insertion caret at the end."""
+    import cv2
+    import numpy as np
+
+    gray = cv2.cvtColor(field, cv2.COLOR_BGR2GRAY)
+    h = len(gray)
+    ink = np.abs(gray.astype("float32") - np.median(gray)) > 76
+    columns = np.flatnonzero(ink.sum(axis=0) >= 2)
+    if not len(columns):
+        return None
+    # A thin, continuous stroke taller than the text, with ink immediately to its left.
+    right = int(columns[-1])
+    for x in range(right, max(0, right - 3), -1):
+        ys = np.flatnonzero(ink[:, x])
+        if not .51 * h <= len(ys) <= .76 * h or ys[-1] - ys[0] + 1 != len(ys):
+            continue
+        if abs(ys.mean() - h / 2) > h * .12:
+            continue
+        start = x
+        while start > 0 and ink[:, start - 1].sum() >= .5 * h:
+            start -= 1
+        if right - start > 3 or not ink[:, max(0, start - int(.33 * h)):start].any():
+            return None
+        return start
+    return None
 
 
 def _line(text):
@@ -78,6 +106,7 @@ class _Search:
         self.started = monotonic()
         self.frame = None
         self.observed = None
+        self.previous_field = None
         self.out = {"state": "starting", "typed": False, "submitted": False, "timings_ms": {}}
 
     @contextmanager
@@ -150,6 +179,22 @@ class _Search:
             return False
         # A suggestion row below the address field is never evidence of what was typed.
         field = pixels[y + 3:y + h - 3, x + int(h * 1.15):x + w - 3 * h]
+        ring = _bar(pixels, maximized=True, empty=False)
+        if not ring or max(abs(a - b) for a, b in zip(ring, self.bounds)) > 4:
+            # With no ring, require the same text on a second frame as the caret blinks.
+            import cv2
+            caret = _caret(field)
+            previous = self.previous_field
+            self.previous_field = (field.copy(), caret, self.observed)
+            if caret is None or previous is None or self.observed - previous[2] > 1.5 or previous[1] is not None:
+                return False
+            difference = cv2.absdiff(field, previous[0])
+            field = previous[0]
+            if difference[:, caret:caret + 1].mean() < 40:
+                return False
+            difference[:, max(0, caret - 1):caret + 4] = 0
+            if (difference.max(axis=2) > 65).sum() > 6:
+                return False
         return self.read(field, 3) == [self.args.query]
 
     def page(self, pixels):

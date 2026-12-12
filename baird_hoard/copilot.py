@@ -1512,10 +1512,9 @@ Check usb, enabled and paired. If off, guide visually; the person controls the s
 Use mouse_move then mouse_click with x,y in 0..1 across the destination desktop, excluding black borders. Check the
 pointer in the HDMI image before clicking. HTTP: POST {base}/api/ui/call with name and arguments for the mouse.
 In an active HDMI session, focus the field, call copilot_type_text via MCP with {{"text":"..."}} and check the draft.
-For a requested search, call copilot_browser_search with query and submit=true after verifying Chrome is focused on
-Windows. Or pass its known pinned taskbar_slot to open a window. The default leaves a draft. Check state and the
-returned image before taking any other action. Do not retry on uncertain delivery.
 It types one line (240 characters, Spanish layout). The local panel is at {base}/keyboard.html. Step marks only draw.
+Chrome on Windows in focus or known taskbar_slot: copilot_browser_search(query) drafts. Use submit=true only for a
+requested search. Check the picture before retrying.
 Shortcuts and non-text keys: copilot_press_keys {{"keys":"ctrl+enter"}}; "ctrl+k ctrl+s" in order; "times" repeats.
 Reuse one client. Pass preview_region={{"x":...,"y":...,"w":...,"h":...,"unit":"px"}} around the field in full HDMI
 coordinates to see the draft in the same response. If unclear, look again without retyping. Recheck boards on failure.

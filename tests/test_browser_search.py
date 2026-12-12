@@ -79,6 +79,42 @@ def test_rejects_nonempty_or_absent_focus_ring(device):
     assert not browser._bar(frame * 0, maximized=True)
 
 
+def test_short_draft_is_not_empty_and_tab_title_must_match(device):
+    frame = device.frame
+    cv2.putText(frame, "x", (185, 60), cv2.FONT_HERSHEY_SIMPLEX, .5, (0, 0, 0))
+    assert not browser._bar(frame, maximized=True)
+    assert not browser._new_tab(["How to open a new tab in Chrome"])
+
+
+def test_lost_focus_never_submits_even_if_text_still_matches(device, monkeypatch):
+    monkeypatch.setattr(browser._Search, "read", lambda self, img, scale=2: ["New Tab"] if scale == 2 else [WORDS])
+    monkeypatch.setattr(browser._Search, "wait", lambda self, check, seconds: check(self.capture()))
+    focused = device.library.grab_jpeg()
+    blank = cv2.imencode(".jpg", np.full_like(device.frame, 235))[1].tobytes()
+    device.library.grab_jpeg = Mock(side_effect=[focused, (blank, 1280, 720)])
+    out = invoke(device, submit=True)
+    assert out["state"] == "draft_unverified" and out["submitted"] is False
+    assert device.calls == ["win+up ctrl+t", WORDS]
+
+
+def test_suggestions_require_a_blink_at_the_end_of_an_unchanged_draft(device, monkeypatch):
+    run = browser._Search(device, browser.BrowserSearchArgs(query=WORDS), None)
+    run.bounds = (271, 51, 1299, 41)
+    run.dimensions = (1080, 1920, 3)
+    monkeypatch.setattr(run, "read", lambda img, scale=2: ["New Tab"] if scale == 2 else [WORDS])
+    draft = np.full(run.dimensions, 245, np.uint8)
+    draft[65:77, 425:431] = 30
+    blink = draft.copy()
+    blink[61:81, 433:435] = 30
+    run.observed = 1
+    assert not run.draft(draft)
+    assert not run.draft(draft)
+    run.observed = 1.4
+    assert run.draft(blink)
+    draft[65:77, 404:410] = 30
+    assert not run.draft(draft)
+
+
 @pytest.mark.parametrize("bad", [{"query": "a\nb"}, {"query": "https://example.org"}, {"query": "a+b"},
                                  {"submit": "yes"}, {"taskbar_slot": 0}, {"taskbar_slot": True}, {"extra": True}])
 def test_plain_words_and_explicit_boolean_only(device, bad):
