@@ -18,6 +18,9 @@
     #result { white-space: pre-wrap; }
     #picture { display:block; max-width:100%; padding:0; cursor:crosshair; }
     #picture[hidden] { display:none; }
+    #native-frame { overflow:auto; max-height:55vh; margin-block:1rem; }
+    #native-frame img { display:block; max-width:none; width:auto; }
+    #follow-input { width:auto; }
     .coordinates { display:flex; gap:1rem; }
     .coordinates label { margin:.5rem 0; }
     .picture-wrap { position:relative; width:fit-content; max-width:100%; overflow:hidden; }
@@ -54,6 +57,14 @@
       <button id="click" class="btn" type="button" disabled>Hacer clic</button>
     </div>
     <p id="mouse-result" role="status"></p>
+    <details id="native-view">
+      <summary>Detalle a tamaño real</summary>
+      <p>Selecciona un punto en la imagen HDMI para ampliar esa zona. Puedes desplazarte por el recorte sin reducir el tamaño de las letras.</p>
+      <button id="native-read" class="btn" type="button">Ver detalle</button>
+      <label><input id="follow-input" type="checkbox"> Actualizar tras mover, pulsar o escribir con el copiloto activo</label>
+      <p id="native-status" role="status"></p>
+      <div id="native-frame" tabindex="0" hidden><img alt="Zona HDMI en píxeles originales" id="native-image"></div>
+    </details>
     <section id="routine-editor" aria-labelledby="routine-title">
       <h2 id="routine-title">Macros de teclado y ratón</h2>
       <label for="routine-saved">Secuencia guardada</label>

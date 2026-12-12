@@ -1122,7 +1122,7 @@ class Copilot:
 
     # ------------------------------------------------------------------ reading the screen
 
-    def _read_text(self, still=None, epoch=None) -> Optional[dict[str, Any]]:
+    def _read_text(self, still=None, epoch=None, *, picture=None) -> Optional[dict[str, Any]]:
         """Every text on the picture now (``{"w", "h", "lines"}`` in picture pixels), or ``None`` when it cannot be
         read; the reason stays in ``text_error``. About half a second: never call it with the lock held."""
         path = self.work_dir / f"copilot-{uuid.uuid4().hex[:10]}.bmp"
@@ -1134,9 +1134,9 @@ class Copilot:
             if epoch is None:
                 with self._cond:
                     epoch = self._ocr_epoch
-            if still is None:
+            if still is None and picture is None:
                 still = self.library.live_picture()
-            frame = still.frame
+            frame = picture if picture is not None else still.frame
             if frame is not None:
                 key = (frame.digest(), lang, scale)
                 with self._cond:
@@ -1502,22 +1502,21 @@ def brief(base: str, copilot: Copilot, capture: dict[str, Any]) -> str:
     off = "" if copilot.settings["copilot"]["enabled"] else "\nCOPILOT MODE IS TURNED OFF: ask the person to turn it on with the Copilot button in Baird's top bar.\n"
     return f"""# Baird copilot: guide the person live on the other computer's screen
 {off}
-Baird overlays visual instructions on the live screen. The person follows them. Baird watches the picture to advance.
+Baird draws guidance and watches for progress. The person follows the steps.
 
 Now: capture {capture.get('state', 'unknown')} ({picture}), {session}.
 
 ## Physical HDMI input
-Read input_status via MCP or GET {base}/api/input/status for both boards in one scan.
-Check usb, enabled and paired. If off, guide visually; the person controls the switches in Baird.
-Use mouse_move then mouse_click with x,y in 0..1 across the destination desktop, excluding black borders. Check the
-pointer in the HDMI image before clicking. HTTP: POST {base}/api/ui/call with name and arguments for the mouse.
-In an active HDMI session, focus the field, call copilot_type_text via MCP with {{"text":"..."}} and check the draft.
-It types one line (240 characters, Spanish layout). The local panel is at {base}/keyboard.html. Step marks only draw.
+Check usb, enabled and paired via MCP input_status or GET {base}/api/input/status. If off, guide visually.
+The person controls the switches at {base}/keyboard.html. Step marks only draw.
+Use mouse_move, verify the pointer, then mouse_click (x,y in 0..1 of desktop excluding black borders).
+Active HDMI session: verify focus, use copilot_type_text (one line, 240 characters, Spanish layout), check draft.
+For code use copilot_inspect(region) for native PNG. Group predictable inputs with copilot_act(actions,region).
+Verify focus changes separately. Check completed and image, never replay uncertain input.
 Chrome on Windows in focus or known taskbar_slot: copilot_browser_search(query) drafts. Use submit=true only for a
 requested search. Check the picture before retrying.
-Shortcuts and non-text keys: copilot_press_keys {{"keys":"ctrl+enter"}}; "ctrl+k ctrl+s" in order; "times" repeats.
-Reuse one client. Pass preview_region={{"x":...,"y":...,"w":...,"h":...,"unit":"px"}} around the field in full HDMI
-coordinates to see the draft in the same response. If unclear, look again without retyping. Recheck boards on failure.
+copilot_press_keys {{"keys":"ctrl+k ctrl+s"}} sends shortcuts in order. "times" repeats.
+Reuse one client. For text and keys use preview_region={{"x":...,"y":...,"w":...,"h":...}} in full HDMI pixels.
 
 POST /copilot/compare {{}} pins a view. Repeat with {{"reference":"ID","expected":"Saved"}} to see changes and check
 a whole OCR line. POST /copilot/forget {{"reference":"ID"}} releases it. POST /copilot/user {{"action":"goto","step":2}}

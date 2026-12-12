@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field, StrictBool
 
 from ..browser_search import BrowserSearchArgs, browser_search
 from ..errors import BairdError
+from ..interaction import ActArgs, act
 from ..keyboard import input_status, keyboard_keys, keyboard_request, restart_input, restart_inputs, set_input_enabled
 from .ui import _same_origin_settings_client
 from .deps import services
@@ -73,3 +74,10 @@ def search_in_browser(request: Request, body: BrowserSearchArgs):
     if not _same_origin_settings_client(request):
         raise BairdError("invalid", "Abre el teclado en el PC de Baird.", status=403)
     return JSONResponse(browser_search(services(request), body), headers={"Cache-Control": "no-store"})
+
+
+@router.post("/api/keyboard/act")
+def input_and_preview(request: Request, body: ActArgs):
+    if not _same_origin_settings_client(request):
+        raise BairdError("invalid", "Abre el teclado en el PC de Baird.", status=403)
+    return JSONResponse(act(services(request), body), headers={"Cache-Control": "no-store"})

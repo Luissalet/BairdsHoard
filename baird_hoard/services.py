@@ -247,7 +247,10 @@ class Services:
             self._start_hotkeys()
 
     def stop(self) -> None:
+        from .keyboard import close_ports
+
         self.mouse_routines.close()
+        close_ports()
         if isinstance(self.sources, (ProfileSources, SourceControls)):
             self.sources.close()
         self.recordings.stop()

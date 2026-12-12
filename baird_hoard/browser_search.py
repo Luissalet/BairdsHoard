@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
 from . import keyboard
 from .errors import BairdError
+from .keyboard import input_target
 from .preview import Picture
 
 
@@ -29,15 +30,6 @@ class BrowserSearchArgs(BaseModel):
         if not re.fullmatch(r"[a-zA-Z0-9áéíóúüñÁÉÍÓÚÜÑ]+(?: [a-zA-Z0-9áéíóúüñÁÉÍÓÚÜÑ]+)*", text):
             raise ValueError("Usa palabras separadas por espacios.")
         return text
-
-
-@contextmanager
-def input_target(svc):
-    with svc.sources.lock, svc.copilot.input_session() as session:
-        source = svc.sources.status()
-        if source["mode"] != "hdmi":
-            raise BairdError("source_mismatch", "Selecciona la fuente HDMI en Baird.", status=409)
-        yield session, source.get("revision")
 
 
 def _bar(pixels, *, maximized, empty=True):

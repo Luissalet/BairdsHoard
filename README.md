@@ -50,6 +50,18 @@ while capture is requested.
 
 ### Low-latency screen checks
 
+For code, select a point on the HDMI picture under **Ratón y teclado Bluetooth** and open **Detalle a tamaño real → Ver detalle**. Enable updates after input during active guidance to check the result. Scroll to read small text at original size.
+
+Call MCP `copilot_inspect` with `{"region":{"x":121,"y":103,"w":545,"h":237},"text":true}` for a native PNG from the decoded frame. Use full input coordinates. Optional OCR returns line positions within that same crop. Check punctuation on the image. Pass the returned `pixels` signature as `if_pixels` to skip the PNG only when the region and all pixels match.
+
+In an active HDMI session, use `copilot_act` or local `POST /api/keyboard/act` for up to eight predictable inputs and a fresh PNG in one call. With the caret in an editor, this example selects from Home to the end of the line.
+
+```json
+{"actions":[{"action":"keys","keys":"home"},{"action":"keys","keys":"shift+end"}],"region":{"x":100,"y":80,"w":900,"h":420}}
+```
+
+Use `move` or `click` with `x,y` in 0..1 of the desktop, `keys` for shortcuts and `text` for one line. `require_pixels` checks the same region's signature before the first input. `wait_ms=0` takes the next frame. The default checks for changes for 800 ms. `completed` counts board acknowledgements and `ack_ms` lists cumulative timings. Verify the picture after focus changes and before consequential actions. On `interrupted` or `unconfirmed`, inspect before continuing. Never replay the sequence automatically.
+
 To search in Chrome on Windows during active HDMI guidance, verify browser focus. Under **Ratón y teclado Bluetooth → Buscar en el equipo HDMI**, choose **Dejar escrito** for a draft or **Escribir y buscar** to submit. Each action opens a new tab. Optionally enter the known pinned browser position (1–9) to launch a separate window. Never guess its position.
 
 The MCP tool `copilot_browser_search` and local `POST /api/keyboard/search` accept `{"query":"capital de italia","submit":true}`. Submission defaults to off. Baird requests a maximized window, checks the empty address bar and English or Spanish new tab title, then requires an exact OCR match before pressing Enter. Use up to 80 letters, digits and spaces. Browser layouts, focus and OCR can vary. Inspect the screen before retrying any interrupted action. The response includes the state, cumulative milliseconds and the last picture when available.

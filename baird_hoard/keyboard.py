@@ -7,7 +7,7 @@ import sys
 from contextlib import ExitStack, contextmanager, nullcontext
 from itertools import count
 from pathlib import Path
-from threading import Lock, Thread, get_ident
+from threading import Lock, Thread, Timer, get_ident
 from time import monotonic, sleep, time_ns
 
 from .errors import BairdError
@@ -27,6 +27,8 @@ QUIET_S = 10.0  # After a restart nobody opens a port: a board that is starting 
 NOTE = "baird-restart.txt"  # A board restarts when the content of this file on its drive changes.
 log = logging.getLogger("baird.input")
 _lock = Lock()
+PORT_IDLE_S = 2.0
+_idle_ports = None
 _sequence_owner = None
 _ids = count(1)
 _seen = {}
@@ -227,17 +229,66 @@ def mouse_request(action=None, x=None, y=None, *, dispatch_guard=nullcontext):
     return _request(MOUSE_PROTOCOL, {"op": action, "x": round(x * 32767), "y": round(y * 32767)}, dispatch_guard)
 
 
+def _discard_ports():
+    global _idle_ports
+    pool, _idle_ports = _idle_ports, None
+    if pool:
+        pool["timer"].cancel()
+        pool["stack"].close()
+
+
+def close_ports():
+    with _lock:
+        _discard_ports()
+
+
+def _park_ports(opened, devices, connected):
+    """Keep handles, never status or authorization. The caller holds _lock."""
+    global _idle_ports
+    if not connected or not all(getattr(port, "is_open", False) for _, port in connected):
+        return
+
+    def expire():
+        with _lock:
+            if _idle_ports is not None and _idle_ports["timer"] is timer:
+                _discard_ports()
+
+    timer = Timer(PORT_IDLE_S, expire)
+    timer.daemon = True
+    try:
+        timer.start()
+    except RuntimeError:
+        return  # A completed input must not look unsuccessful if the process is exiting.
+    _idle_ports = {"stack": opened.pop_all(), "devices": devices, "ports": connected,
+                   "timer": timer, "until": monotonic() + PORT_IDLE_S}
+
+
 def _scan(opened, serial, list_ports):
-    """Open every board and ask each one what it is."""
+    """Enumerate and identify every board, even on an already open port."""
+    global _idle_ports
     found = {PROTOCOL: [], MOUSE_PROTOCOL: []}
     silent = False
     connected = []
     blocked = []
     present = set()
-    for candidate in list_ports.comports():
-        if (candidate.vid, candidate.pid) != BOARD:
-            continue
+    candidates = [p for p in list_ports.comports() if (p.vid, p.pid) == BOARD]
+    devices = sorted((p.device, getattr(p, "hwid", "")) for p in candidates)
+    pool = _idle_ports
+    if pool and (devices != pool["devices"] or monotonic() >= pool["until"]):
+        _discard_ports()
+        pool = None
+    if pool:
+        _idle_ports = None
+        pool["timer"].cancel()
+        connected = pool["ports"]
+        # Transfer ownership without nesting a new ExitStack for every keystroke.
+        pool["stack"].pop_all()
+        for _, port in connected:
+            opened.push(port)
+    for candidate in candidates:
         present.add(candidate.device)
+        if pool:
+            continue
         try:
             port = opened.enter_context(_open(serial, candidate.device))
             connected.append((candidate.device, port))
@@ -247,19 +298,23 @@ def _scan(opened, serial, list_ports):
             silent = True
     for device in [device for device in _blocked if device not in present]:
         del _blocked[device]
-    if connected:
+    if connected and not pool:
         sleep(0.06)  # All open devices observe DTR during the same settling interval.
     for device, port in connected:
         try:
+            if pool:
+                port.timeout = 1.5  # A write can set this to 45 seconds. Never use that for a probe.
             status = _exchange(port, {"op": "status"})
         except (OSError, ValueError):
+            if pool:
+                raise _Retry()  # No input has been dispatched. Reopen on a stale handle.
             silent = True
             continue
         reported = status.get("protocol")
         if isinstance(reported, str) and reported in found:
             found[reported].append((port, status, device))
             _port_roles[device] = next(role for role in ROLES if ROLES[role] == reported)
-    return found, silent, blocked
+    return found, silent, blocked, devices, connected
 
 
 def _drives():
@@ -425,6 +480,15 @@ def _note(states):
 
 
 @contextmanager
+def input_target(svc):
+    with svc.sources.lock, svc.copilot.input_session() as session:
+        source = svc.sources.status()
+        if source["mode"] != "hdmi":
+            raise BairdError("source_mismatch", "Selecciona la fuente HDMI en Baird.", status=409)
+        yield session, source.get("revision")
+
+
+@contextmanager
 def input_sequence():
     """Reserve input across visual checks, leaving status and device switches available."""
     global _sequence_owner
@@ -464,7 +528,7 @@ def _request(protocol, packet, dispatch_guard=nullcontext):
         while True:
             try:
                 with ExitStack() as opened:
-                    found, silent, blocked = _scan(opened, serial, list_ports)
+                    found, silent, blocked, devices, connected = _scan(opened, serial, list_ports)
                     states = _states(found, silent, blocked)
                     if silent and rescan:
                         rescan = False
@@ -472,10 +536,15 @@ def _request(protocol, packet, dispatch_guard=nullcontext):
                     _note(states)
                     _heal(states)
                     if reading:
-                        return states
-                    if protocol is None:
+                        result = states
+                    elif protocol is None:
                         return _restart_all(packet, found, silent, deadline, states)
-                    return _serve(protocol, packet, found, silent, dispatch_guard, deadline, states)
+                    else:
+                        result = _serve(protocol, packet, found, silent, dispatch_guard, deadline, states)
+                    if (not silent and not blocked and sum(map(len, found.values())) == len(connected)
+                            and (not packet or packet["op"] in ("text", "keys", "move", "click"))):
+                        _park_ports(opened, devices, connected)
+                    return result
             except _Retry:
                 sleep(0.25)
     except BairdError as exc:

@@ -398,6 +398,29 @@ class Library:
                 return dest
         raise BairdError("failed", "Could not decode the picture.")
 
+    def native_picture(self, *, fresh: bool = False) -> preview.Picture:
+        """One frame in original coordinates, with no intermediate JPEG or chroma-aligned crop."""
+        local = self.engine.local_source()
+        self.engine.require_local_policy(local)
+        data, frames = self.buffer.next_still(timeout=2.0) if fresh else self.buffer.latest()
+        if not data:
+            raise BairdError("no_signal", "No picture has arrived yet.")
+        frame = preview.decode(data, frames)
+        if frame is None:
+            import cv2
+            import numpy as np
+
+            index = max(0, frames - 2)
+            proc = self._run([self._need_ffmpeg(), "-hide_banner", "-loglevel", "error", "-f", "mpegts",
+                              "-i", "pipe:0", "-an", "-vf", f"select=eq(n\\,{index})", "-fps_mode", "passthrough",
+                              "-frames:v", "1", "-f", "image2pipe", "-c:v", "bmp", "pipe:1"], data=data, timeout=20)
+            pixels = cv2.imdecode(np.frombuffer(proc.stdout, np.uint8), cv2.IMREAD_COLOR) if proc.stdout else None
+            if proc.returncode or pixels is None:
+                raise BairdError("failed", "Could not decode the requested frame.")
+            frame = preview.Picture(pixels)
+        self.engine.require_local_policy(local)
+        return frame
+
     def live_picture(self) -> preview.Still:
         """One source snapshot for local OCR and its optional companion JPEG."""
         local = self.engine.local_source()

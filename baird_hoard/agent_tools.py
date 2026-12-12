@@ -15,11 +15,12 @@ from typing import Annotated, Any, Literal, Optional
 from pydantic import BaseModel, Field
 
 from .agent_sources import SourceArgs, SourceBoundArgs, SourceUndoArgs, call_on_source
-from .browser_search import BrowserSearchArgs, browser_search, input_target
+from .browser_search import BrowserSearchArgs, browser_search
+from .interaction import ActArgs, InspectArgs, RegionArg, act, inspect_screen
 from .enhance import DEFAULT_ENHANCE, EFFECT_KEYS, OFF, demo_sample, effects_on, normalize_enhance
 from .errors import BairdError
 from .guide import save_guide
-from .keyboard import input_status, keyboard_keys, keyboard_request, mouse_request, parse_keys, restart_input
+from .keyboard import input_status, input_target, keyboard_keys, keyboard_request, mouse_request, parse_keys, restart_input
 from .mouse_routines import MousePoint, MouseRoutine, RoutineStart
 from .hoard_link.agentkit import Empty, Tool, ann
 from .hoard_link.agentkit import call_tool as _call_tool
@@ -39,6 +40,7 @@ Copilot mode guides the person live on that screen: copilot_show draws steps ove
 Use input_status to check both Bluetooth devices in one USB scan. It reports USB presence, enabled state and paired connection, and each board's health: uptime, Bluetooth drops since it started and its latest error. A write waits a few seconds for a link that has just dropped. If a board stays without Bluetooth or stops answering, input_restart restarts it without touching the USB cable. A board reported with deaf=true has a blocked serial port: the other board keeps working, Baird restarts the blocked one through its drive within seconds, and input_restart asks again the same way. For 10 seconds after a restart Baird leaves the boards alone: input_status returns the last state with busy=true and a write waits.
 Pin a view with copilot_compare. Repeat with its reference or a recent look ID to compare a crop. Verify results visually. Use copilot_forget to release the pin and copilot_goto to revisit a step. Check skipped steps. media_guide creates an illustrated guide from saved video timestamps and notes.
 For a requested mouse move or single click, use mouse_move or mouse_click with x and y in 0..1 on the destination desktop, excluding capture borders. Check pointer alignment with mouse_move first.
+For code, inspect punctuation and indentation with copilot_inspect(region) at original resolution. In active HDMI sessions group predictable inputs with copilot_act(actions,region) for native feedback. Verify focus changes separately. Check completed and the returned image before continuing. Never replay uncertain input.
 For an explicitly requested web search on the HDMI computer use copilot_browser_search in an active session. Check browser focus or the pinned taskbar slot first. Inspect the returned state and picture. Never repeat an uncertain submission.
 During an active HDMI session, focus the field and call copilot_type_text with text and preview_region around the draft (full HDMI coordinates). Inspect the returned image. If the image is missing or the draft has not appeared yet, look again without retyping. For a shortcut or any key that is not text (ctrl+enter, alt+tab, esc, arrows, f5, a sequence like ctrl+k ctrl+s) call copilot_press_keys with keys, and times to repeat it; it takes the same preview_region. The local /keyboard.html panel also supports typing and shortcuts. Each device has its own switch
 in Baird. An inactive device leaves visual copilot guidance available. GET /copilot describes both modes.
@@ -52,14 +54,6 @@ def _d(first: str, detail: str = "", synonyms: str = "") -> str:
     if synonyms:
         parts.append("Sinónimos: " + synonyms)
     return "\n".join(parts)
-
-
-class RegionArg(BaseModel):
-    x: float = Field(..., ge=0, description="Left edge.")
-    y: float = Field(..., ge=0, description="Top edge.")
-    w: float = Field(..., gt=0, description="Width.")
-    h: float = Field(..., gt=0, description="Height.")
-    unit: Literal["px", "fraction"] = Field("px", description="px = pixels of the input picture (capture_status gives its size); fraction = 0..1 of the width/height.")
 
 
 class InputRole(BaseModel):
@@ -582,6 +576,10 @@ TOOLS: list[Tool] = [
          WatchIdArgs, ann(), _watch_check, timeout_s=150),
     Tool("watch_events", _d("The latest alerts the watch rules fired, newest first."), WatchEventsArgs, ann(read_only=True),
          lambda s, a: {"events": s.watch.events(a.limit)}),
+    Tool("copilot_inspect", _d("Read code or fine details at original resolution as PNG without changing mark coordinates. Crop in full input pixels. Optional OCR lines are relative to the crop."),
+         InspectArgs, ann(read_only=True), inspect_screen, timeout_s=45, capped=False),
+    Tool("copilot_act", _d("Send a short sequence of requested HDMI inputs and return a fresh native PNG in one call. Verify focus first. Stop at decisions and check the image. Never replay a partial or uncertain sequence."),
+         ActArgs, ann(idempotent=False), act, timeout_s=90, capped=False),
     Tool("copilot_browser_search", _d("With a verified focused Chrome window on Windows or a known pinned slot, open a maximized new tab and check the draft visually on HDMI. Set submit=true only for a requested search. Inspect the result. Never retry a submission automatically."),
          BrowserSearchArgs, ann(idempotent=False), browser_search, timeout_s=90, capped=False),
     Tool("copilot_type_text", _d("Type the requested line into the focused field using the paired HDMI computer's Bluetooth keyboard. Inspect the draft before sending or retrying."),
@@ -670,7 +668,7 @@ TOOLS: list[Tool] = [
 ]
 
 _LIVE_TOOLS = frozenset({
-    "capture_retry", "screen_look", "snapshot_save", "clip_save", "record_start", "record_resume",
+    "capture_retry", "screen_look", "copilot_inspect", "snapshot_save", "clip_save", "record_start", "record_resume",
     "transcribe_start", "watch_check", "copilot_show", "copilot_wait", "copilot_look", "copilot_find", "copilot_compare",
 })
 _SOURCE_TOOLS = _LIVE_TOOLS | {
@@ -710,6 +708,6 @@ def tool_catalog() -> list[dict[str, Any]]:
 
 
 def call_tool(svc: Services, name: str, arguments: Optional[dict[str, Any]], caller: str = "agent") -> Any:
-    if name in ("copilot_type_text", "copilot_press_keys", "copilot_browser_search") and caller != "agent":
+    if name in ("copilot_type_text", "copilot_press_keys", "copilot_browser_search", "copilot_act") and caller != "agent":
         raise BairdError("forbidden", "Usa la conexión autenticada del copiloto o el panel local de teclado.", status=403)
     return _call_tool(TOOLS_BY_NAME, svc, name, arguments)

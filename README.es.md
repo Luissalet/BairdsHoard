@@ -46,6 +46,18 @@ Si el driver de la capturadora deja de responder (puede pasar cuando el otro ord
 
 ### Consultar la pantalla con poca latencia
 
+Para leer código, en **Ratón y teclado Bluetooth** selecciona un punto de la imagen HDMI y abre **Detalle a tamaño real → Ver detalle**. Activa la actualización tras cada entrada para comprobar el resultado con el copiloto activo. La vista se desplaza sin reducir las letras.
+
+Por MCP, `copilot_inspect` con `{"region":{"x":121,"y":103,"w":545,"h":237},"text":true}` devuelve el recorte del fotograma decodificado en PNG sin reescalado. Las coordenadas se miden sobre la entrada completa. El OCR opcional usa el mismo recorte y da posiciones relativas a él. Comprueba los signos en la imagen. Si pasas la firma `pixels` en `if_pixels`, solo se omite el PNG cuando coinciden la zona y todos sus píxeles.
+
+En una sesión HDMI activa, `copilot_act` o la ruta local `POST /api/keyboard/act` admiten hasta ocho acciones previsibles y devuelven un PNG posterior. Con el cursor en el editor, este ejemplo selecciona desde el inicio hasta el final de la línea.
+
+```json
+{"actions":[{"action":"keys","keys":"home"},{"action":"keys","keys":"shift+end"}],"region":{"x":100,"y":80,"w":900,"h":420}}
+```
+
+Usa `move` o `click` con `x,y` entre 0 y 1 del escritorio, `keys` para atajos y `text` para una línea. `require_pixels` comprueba la firma de la misma zona antes del primer envío. `wait_ms=0` captura el siguiente fotograma. Por defecto busca cambios durante 800 ms. `completed` cuenta confirmaciones de las placas y `ack_ms` indica sus tiempos acumulados. Comprueba la imagen al cambiar de foco y antes de acciones con consecuencias. Si aparece `interrupted` o `unconfirmed`, vuelve a mirar antes de continuar. No repitas la secuencia automáticamente.
+
 Para buscar en Chrome con Windows en el otro equipo, activa el copiloto con HDMI y comprueba que Chrome está en primer plano. En **Ratón y teclado Bluetooth → Buscar en el equipo HDMI**, elige **Dejar escrito** o **Escribir y buscar**. Cada acción abre una pestaña nueva. Si conoces la posición de Chrome en la barra de tareas puedes indicar el número del 1 al 9 para abrir otra ventana. No adivines la posición.
 
 La herramienta MCP `copilot_browser_search` y la ruta local `POST /api/keyboard/search` aceptan `{"query":"capital de italia","submit":true}`. Sin `submit` queda un borrador. Baird intenta maximizar la ventana y comprueba la barra vacía y el título de la pestaña en inglés o español. Solo pulsa Intro si el OCR de la barra coincide con la consulta completa. Usa hasta 80 caracteres de letras y números separados por espacios. El diseño del navegador, el foco y el OCR pueden cambiar. Si una comprobación falla, revisa la pantalla antes de repetir. La respuesta incluye el estado, los tiempos acumulados en milisegundos y la última imagen cuando sigue disponible.

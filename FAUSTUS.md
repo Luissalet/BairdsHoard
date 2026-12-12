@@ -58,6 +58,8 @@ App id `baird`, service `bairds-hoard`, port 5232, MCP stdio bridge `mcp_server.
   `{"name":"clip.mp4","moments":[0,1.5,4],"message":"What changed?"}`. The draft lists up to 60 times
   in order, referencing identical JPEGs by the same attachment number. Omit both time options for the entire file. Faustus
   is found from `BAIRD_FAUSTUS_URL`, the Hub's placement, or this PC (7000, 7001).
+- For code, call `copilot_inspect` with a region in full input pixels. Read punctuation from the native PNG. Optional OCR uses that crop.
+- In an active HDMI session, group up to eight predictable inputs with `copilot_act`. Pass a region for native feedback and optionally its latest `pixels` as `require_pixels`. Check focus separately. Board acknowledgements and visible changes alone cannot confirm the intended result. Inspect the image before continuing and never replay uncertain input.
 - In an active HDMI session, use `copilot_browser_search` for searches explicitly requested on the remote PC.
   Verify Chrome is focused on Windows or specify the known pinned `taskbar_slot` (1–9) for a new window.
   Pass `query` as plain words. Default mode leaves a draft. Set `submit=true` to press Enter after the

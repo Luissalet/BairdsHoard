@@ -67,6 +67,81 @@ def connect(monkeypatch, replies):
     return device
 
 
+@pytest.fixture
+def reusable_board(monkeypatch):
+    from unittest.mock import Mock
+    from threading import Event
+
+    status = {"protocol": PROTOCOL, "paired": True, "enabled": True}
+    closed = Event()
+
+    class Port(Device):
+        is_open = True
+        timeout = 1.5
+
+        def __exit__(self, *exc):
+            self.is_open = False
+            closed.set()
+
+    ports = [SimpleNamespace(vid=BOARD[0], pid=BOARD[1], device="COM99", hwid="sample")]
+    instance = Port([status, {"sent": 1}, status, {"sent": 1}])
+    factory = Mock(return_value=instance)
+    monkeypatch.setattr(serial, "Serial", factory)
+    monkeypatch.setattr(list_ports, "comports", lambda: ports)
+    try:
+        yield instance, factory, ports, closed
+    finally:
+        link.close_ports()
+
+
+def test_burst_reuses_open_port_but_probes_again(reusable_board, monkeypatch):
+    device, factory, ports, closed = reusable_board
+    settling = []
+    monkeypatch.setattr(link, "sleep", settling.append)
+    keyboard_request("a")
+    keyboard_request("b")
+    assert settling == [.06] and factory.call_count == 1
+    assert [r["op"] for r in device.requests] == ["status", "text", "status", "text"]
+    link.close_ports()
+    assert closed.is_set()
+
+
+def test_port_cache_observes_disabled_device_before_next_input(reusable_board):
+    device, factory, _, closed = reusable_board
+    keyboard_request("a")
+    device.replies = iter([{"protocol": PROTOCOL, "paired": True, "enabled": False}])
+    with pytest.raises(BairdError, match="desactivado"):
+        keyboard_request("b")
+    assert factory.call_count == 1 and device.requests[-1]["op"] == "status"
+    assert device.timeout == 1.5 and closed.is_set()
+
+
+def test_port_cache_dropped_on_disconnection(reusable_board):
+    device, factory, ports, closed = reusable_board
+    keyboard_request("a")
+    ports.clear()
+    with pytest.raises(BairdError):
+        keyboard_request("b")
+    assert closed.is_set() and len(device.requests) == 2
+
+
+def test_port_cache_expires_without_a_followup(reusable_board, monkeypatch):
+    monkeypatch.setattr(link, "PORT_IDLE_S", .03)
+    device, _, _, closed = reusable_board
+    keyboard_request("a")
+    assert closed.wait(2)
+    assert not device.is_open
+
+
+def test_expired_port_answer_does_not_repeat_input(reusable_board):
+    device, factory, _, closed = reusable_board
+    keyboard_request("a")
+    device.replies = iter([{"protocol": PROTOCOL, "paired": True}, None])
+    with pytest.raises(BairdError):
+        keyboard_request("b")
+    assert factory.call_count == 1 and closed.is_set() and len(device.requests) == 4
+
+
 def test_send_only_to_paired_bridge(monkeypatch):
     for status in [{"protocol": "other"}, {"protocol": PROTOCOL, "paired": False}]:
         device = connect(monkeypatch, [status])

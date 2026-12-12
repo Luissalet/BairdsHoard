@@ -23,6 +23,65 @@ const draft = document.querySelector("#browser-draft");
 const search = document.querySelector("#browser-search");
 const feedback = document.querySelector("#search-status");
 const preview = document.querySelector("#search-preview");
+const follow = document.querySelector("#follow-input");
+const detailStatus = document.querySelector("#native-status");
+const detailButton = document.querySelector("#native-read");
+let dimensions;
+
+function detailRegion() {
+  if (!dimensions || ![mouseX, mouseY].every(el => el.validity.valid && Number.isFinite(el.valueAsNumber))) return null;
+  const [width, height] = dimensions;
+  const w = Math.min(960, width), h = Math.min(480, height);
+  const left = Math.round(mouseX.valueAsNumber * width / 100 - w / 2);
+  const top = Math.round(mouseY.valueAsNumber * height / 100 - h / 2);
+  return {x: Math.max(0, Math.min(left, width-w)), y: Math.max(0, Math.min(top, height-h)), w, h, unit:"px"};
+}
+
+async function renderDetail(reply) {
+  const frame = document.querySelector("#native-frame");
+  frame.hidden = true;
+  if (!reply._image) {
+    const sent = reply.completed ? "Acción enviada sin imagen de retorno." : "Acción sin confirmar.";
+    throw new Error(sent + " Comprueba la pantalla antes de repetirla.");
+  }
+  const [x, y, w, h] = reply.region;
+  dimensions = reply.picture;
+  const image = document.querySelector("#native-image");
+  image.src = "data:image/png;base64," + reply._image.data;
+  await image.decode();
+  frame.hidden = false;
+  const selected = detailRegion() !== null;
+  frame.scrollLeft = (selected ? mouseX.valueAsNumber * dimensions[0] / 100 - x : w / 2) - frame.clientWidth / 2;
+  frame.scrollTop = (selected ? mouseY.valueAsNumber * dimensions[1] / 100 - y : h / 2) - frame.clientHeight / 2;
+  detailStatus.textContent = w + " × " + h + " px" + (reply.elapsed_ms ? " · " + reply.elapsed_ms + " ms" : "");
+}
+
+detailButton.onclick = async () => {
+  detailButton.disabled = true;
+  document.querySelector("#native-frame").hidden = true;
+  detailStatus.textContent = "Leyendo la pantalla…";
+  try {
+    await renderDetail(await post("/api/ui/call", {name:"copilot_inspect", arguments:{source:{mode:"hdmi"}, region:detailRegion()}}));
+  } catch (error) {
+    document.querySelector("#native-frame").hidden = true;
+    detailStatus.textContent = error.message;
+  } finally { detailButton.disabled = false; }
+};
+
+async function actAndRead(step) {
+  if (detailButton.disabled) throw new Error("Espera a que termine la lectura de la pantalla.");
+  detailButton.disabled = true;
+  document.querySelector("#native-view").open = true;
+  document.querySelector("#native-frame").hidden = true;
+  detailStatus.textContent = "Esperando la imagen…";
+  try {
+    const reply = await post("/api/keyboard/act", {actions:[step], region:detailRegion()});
+    await renderDetail(reply);
+  } catch (error) {
+    detailStatus.textContent = error.message;
+    throw error;
+  } finally { detailButton.disabled = false; }
+}
 
 function update() {
   draft.disabled = search.disabled = !paired || !query.value.trim() || !slot.validity.valid || refresh.disabled;
@@ -114,8 +173,13 @@ send.onclick = async () => {
   update();
   result.textContent = "Enviando…";
   try {
-    const reply = await post("/api/keyboard/text", { text: text.value });
-    result.textContent = "Caracteres enviados al teclado: " + reply.sent + ".";
+    if (follow.checked) {
+      await actAndRead({action:"text", text:text.value});
+      result.textContent = "Texto enviado. Comprueba el detalle.";
+    } else {
+      const reply = await post("/api/keyboard/text", { text: text.value });
+      result.textContent = "Caracteres enviados al teclado: " + reply.sent + ".";
+    }
     text.value = "";
   } catch (error) {
     result.textContent = error.message;
@@ -132,8 +196,13 @@ sendKeys.onclick = async () => {
   update();
   result.textContent = "Enviando…";
   try {
-    const reply = await post("/api/keyboard/keys", { keys: keys.value });
-    result.textContent = "Atajos pulsados: " + reply.keys.join(" ") + ".";
+    if (follow.checked) {
+      await actAndRead({action:"keys", keys:keys.value});
+      result.textContent = "Atajo enviado. Comprueba el detalle.";
+    } else {
+      const reply = await post("/api/keyboard/keys", { keys: keys.value });
+      result.textContent = "Atajos pulsados: " + reply.keys.join(" ") + ".";
+    }
   } catch (error) {
     result.textContent = error.message;
   } finally {
@@ -151,6 +220,7 @@ for (const input of [mouseX, mouseY]) input.addEventListener("input", update);
 async function snapshot() {
   try {
     const shot = await post("/api/ui/call", { name: "screen_look", arguments: { source: { mode: "hdmi" }, save: false, max_side: 1280 } });
+    dimensions = [shot.width, shot.height];
     picture.src = "data:" + shot._image.mime + ";base64," + shot._image.data;
     await picture.decode();
     picture.hidden = false;
@@ -179,7 +249,9 @@ async function controlMouse(action) {
   refresh.disabled = true;
   update();
   try {
-    await post("/api/ui/call", { name: "mouse_" + action, arguments: { x: mouseX.valueAsNumber / 100, y: mouseY.valueAsNumber / 100 } });
+    const point = {x: mouseX.valueAsNumber / 100, y: mouseY.valueAsNumber / 100};
+    if (follow.checked) await actAndRead({action, ...point});
+    else await post("/api/ui/call", { name: "mouse_" + action, arguments: point });
     mouseResult.textContent = action === "click" ? "Clic enviado." : "Movimiento enviado.";
   } catch (error) {
     mouseResult.textContent = error.message;
